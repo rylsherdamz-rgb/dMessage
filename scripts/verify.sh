@@ -1,72 +1,36 @@
 #!/usr/bin/env bash
+# Builds the contracts and compares them with the hashes in deployment.json.
+# Hashes depend on the exact compiler and target, so both are fixed here to what
+# reproduced a deployed contract. New deployments use wasm32v1-none (deploy.sh).
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$SCRIPT_DIR/.."
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TOOLCHAIN=1.96.0
+TARGET=wasm32-unknown-unknown
+WASM_DIR="$REPO_DIR/contracts/gasless/target/$TARGET/release"
 
-# ── Config ──────────────────────────────────────────────
-RPC="${SOROBAN_RPC:-https://soroban-testnet.stellar.org}"
-PASSPHRASE="${SOROBAN_PASSPHRASE:-Test SDF Network ; September 2015}"
-NETWORK="${SOROBAN_NETWORK:-testnet}"   # testnet | pubnet
-# ────────────────────────────────────────────────────────
+rustup toolchain install "$TOOLCHAIN" --profile minimal --target "$TARGET"
+CARGO_TARGET_DIR="$REPO_DIR/contracts/gasless/target" cargo "+$TOOLCHAIN" build --release --locked \
+  --target "$TARGET" --manifest-path "$REPO_DIR/contracts/gasless/Cargo.toml"
 
-CONTRACTS=(
-  "user_registry:CCYE3GXN7X4HIDNIEZCPE5WFWELS3SKSLBSHSENBPLNSWVSWFSOMRLIS"
-  "social_graph:CBQJMPSMYNURVLSLG6FPILRCHDSSBB3EAFFOWWPRMJ4FTUR5H4XWUNL6"
-  "messages:CAFAAKQR56MO63IFCI7GSITV6J3FS47DGHJHQBTVITHIB57IPQ74LZB7"
-)
+failed=0
 
-echo "=== dMessage Contract Verification ==="
-echo "Network: $NETWORK ($RPC)"
-echo ""
-
-for entry in "${CONTRACTS[@]}"; do
-  name="${entry%%:*}"
-  id="${entry##*:}"
-
-  WASM="$REPO_DIR/contracts/$name/target/wasm32-unknown-unknown/release/$name.wasm"
-  if [ ! -f "$WASM" ]; then
-    echo "✗ $name: WASM not found at $WASM (run 'make build-wasm' first)"
-    continue
-  fi
-
-  # Compute local WASM hash
-  WASM_HASH=$(stellar contract id --wasm "$WASM" 2>/dev/null || sha256sum "$WASM" | cut -d' ' -f1)
-
-  # Fetch on-chain WASM hash
-  echo "  » $name ($id)"
-  echo "    Local WASM hash:  $WASM_HASH"
-
-  # Verify against block explorer
-  echo "    Explorer: https://stellar.expert/explorer/$NETWORK/contract/$id"
-  echo "    Lab:      https://lab.stellar.org/r/$NETWORK/contract/$id"
-  echo ""
-
-  # Generate bindings for verification (optional)
-  if [ -n "${GENERATE_BINDINGS:-}" ]; then
-    echo "    Generating bindings..."
-    mkdir -p "$REPO_DIR/bindings/$name"
-    stellar contract bindings rust \
-      --wasm "$WASM" \
-      --output-dir "$REPO_DIR/bindings/$name" \
-      --rpc-url "$RPC" \
-      --network-passphrase "$PASSPHRASE" \
-      --contract-id "$id" 2>/dev/null && echo "    ✓ Bindings generated" || echo "    ✗ Bindings failed"
+for name in user_registry social_graph messages; do
+  read -r id expected < <(python3 - "$REPO_DIR/deployment.json" "$name" <<'PY'
+import json, sys
+contract = json.load(open(sys.argv[1]))["contracts"][sys.argv[2]]
+print(contract["id"], contract["wasm_sha256"])
+PY
+  )
+  actual="$(sha256sum "$WASM_DIR/${name}_gasless.wasm" | cut -d' ' -f1)"
+  if [ "$actual" = "$expected" ]; then
+    echo "✓ $name matches ($id)"
+  else
+    echo "✗ $name differs ($id)"
+    echo "    recorded: $expected"
+    echo "    built:    $actual"
+    failed=1
   fi
 done
 
-echo ""
-echo "=== Verification Instructions ==="
-echo "To verify source code on Stellar Expert:"
-echo "  1. Go to the contract's Explorer page"
-echo "  2. Click 'Verify Contract'"
-echo "  3. Upload the contract source from: contracts/<name>/src/"
-echo "  4. Select build SDK version: soroban-sdk 21.7.7"
-echo ""
-echo "Or use the Stellar Lab API:"
-echo "  curl -X POST https://api.stellar.expert/verification/v1/contracts \\
-echo "    -H 'Content-Type: multipart/form-data' \\
-echo "    -F \"contract_id=<ID>\" \\
-echo "    -F \"network=$NETWORK\" \\
-echo "    -F \"source=@contracts/<name>/src/lib.rs\" \\
-echo "    -F \"cargo_toml=@contracts/<name>/Cargo.toml\""
+exit "$failed"

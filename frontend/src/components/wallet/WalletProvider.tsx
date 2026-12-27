@@ -11,6 +11,7 @@ import {
   WatchWalletChanges,
 } from '@stellar/freighter-api';
 import { Buffer } from 'buffer';
+import { AuthEntryUnsupported } from '@/lib/gasless';
 
 /** Signature returned by a wallet over a Soroban auth-entry preimage. */
 export interface AuthEntrySignature {
@@ -54,6 +55,34 @@ function loadKit(): Promise<Kit> {
 }
 
 const FREIGHTER = 'freighter';
+/** Where the kit remembers the last wallet. Read directly so Freighter needn't wait for it. */
+const KIT_WALLET = '@StellarWalletsKit/selectedModuleId';
+/** Set on disconnect, so a reload doesn't connect again by itself. */
+const SIGNED_OUT = 'dmessage:signed-out';
+
+function stored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function setSignedOut(value: boolean) {
+  try {
+    if (value) localStorage.setItem(SIGNED_OUT, '1');
+    else localStorage.removeItem(SIGNED_OUT);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Wallets report failures as plain objects; the app expects real errors. */
+function walletError(err: unknown): Error {
+  const message = (err as { message?: unknown } | null)?.message;
+  const text = typeof message === 'string' && message ? message : 'The wallet declined';
+  return /does not support/i.test(text) ? new AuthEntryUnsupported(text) : new Error(text);
+}
 
 /** Address of the remembered wallet, unless it is Freighter (which has its own sync). */
 async function otherWalletAddress(kit: Kit): Promise<string | null> {
@@ -70,6 +99,8 @@ interface WalletContext {
   publicKey: string | null;
   isConnected: boolean;
   isConnecting: boolean;
+  /** False until it is known whether a wallet is already connected. */
+  isReady: boolean;
   connect: () => Promise<void>;
   disconnect: () => void;
   signTransaction: (xdr: string) => Promise<string>;
@@ -87,6 +118,7 @@ const Ctx = createContext<WalletContext>({
   publicKey: null,
   isConnected: false,
   isConnecting: false,
+  isReady: false,
   connect: async () => {},
   disconnect: () => {},
   signTransaction: async () => '',
@@ -98,6 +130,7 @@ const Ctx = createContext<WalletContext>({
 export function WalletProvider({ children }: { children: ReactNode }) {
   const [address, setAddress] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [isReady, setIsReady] = useState(false);
   const watcher = useRef<WatchWalletChanges | null>(null);
 
   // True while a wallet other than Freighter is connected. Freighter's own state
@@ -110,7 +143,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       const { isConnected: connected } = await isConnected();
       if (connected) {
         const { address: addr } = await getAddress();
-        setAddress(addr);
+        setAddress(addr || null);
       } else {
         setAddress(null);
       }
@@ -124,24 +157,24 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     const w = new WatchWalletChanges(3000);
     watcher.current = w;
     (async () => {
-      // The kit remembers the last wallet across page loads. This also preloads
-      // the modal, so the first click opens it immediately.
-      const remembered = await loadKit().then(otherWalletAddress).catch(() => null);
-      if (cancelled) return;
-      if (remembered) {
-        otherWallet.current = true;
-        setAddress(remembered);
-      } else if (!otherWallet.current) {
-        await sync(); // Freighter auto-detect
+      const wallet = stored(KIT_WALLET);
+      if (!stored(SIGNED_OUT)) {
+        if (wallet && wallet !== FREIGHTER) {
+          const remembered = await loadKit().then(otherWalletAddress).catch(() => null);
+          if (cancelled) return;
+          if (remembered) {
+            otherWallet.current = true;
+            setAddress(remembered);
+          }
+        }
+        if (!otherWallet.current) await sync(); // Freighter auto-detect
         if (cancelled) return;
       }
+      setIsReady(true);
+      void loadKit().catch(() => {}); // preload, so the first click opens the modal at once
       w.watch(({ address: addr, error }) => {
-        if (otherWallet.current) return;
-        if (error) {
-          setAddress(null);
-        } else {
-          setAddress(addr || null);
-        }
+        if (otherWallet.current || stored(SIGNED_OUT)) return;
+        setAddress(error ? null : addr || null);
       });
     })();
     return () => {
@@ -153,20 +186,22 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const connect = useCallback(async () => {
     setIsConnecting(true);
     try {
-      // Try Stellar Wallet Kit auth modal first (multi-wallet)
-      const kit = await loadKit();
-      const { address: addr } = await kit.authModal();
-      otherWallet.current = kit.selectedModule.productId !== FREIGHTER;
-      setAddress(addr);
-    } catch {
-      // Fallback: Freighter direct connect
-      try {
-        await requestAccess();
+      const kit = await loadKit().catch(() => null);
+      if (kit) {
+        const { address: addr } = await kit.authModal();
+        otherWallet.current = kit.selectedModule.productId !== FREIGHTER;
+        setSignedOut(false);
+        setAddress(addr);
+      } else {
+        // The wallet list couldn't be downloaded; Freighter works without it.
+        const { error } = await requestAccess();
+        if (error) return;
         otherWallet.current = false;
+        setSignedOut(false);
         await sync();
-      } catch {
-        setAddress(null);
       }
+    } catch {
+      /* cancelled or declined: stay as we were */
     } finally {
       setIsConnecting(false);
     }
@@ -175,45 +210,46 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const disconnect = useCallback(() => {
     loadKit().then((kit) => kit.disconnect()).catch(() => {});
     otherWallet.current = false;
+    setSignedOut(true);
     setAddress(null);
   }, []);
 
-  const signTransaction = useCallback(async (xdr: string): Promise<string> => {
-    try {
-      const { signedTxXdr } = await (await loadKit()).signTransaction(xdr, {
-        networkPassphrase: NETWORK,
-      });
-      return signedTxXdr;
-    } catch {
-      const { signedTxXdr } = await freighterSign(xdr, {
-        networkPassphrase: NETWORK,
-      });
-      return signedTxXdr;
-    }
-  }, []);
+  // Requests go only to the connected wallet. Trying a second one after a refusal
+  // would ask again for something the user just declined.
+  const signTransaction = useCallback(
+    async (xdr: string): Promise<string> => {
+      if (!address) throw new Error('Wallet not connected');
+      const opts = { networkPassphrase: NETWORK, address };
+      try {
+        if (otherWallet.current) {
+          return (await (await loadKit()).signTransaction(xdr, opts)).signedTxXdr;
+        }
+        const { signedTxXdr, error } = await freighterSign(xdr, opts);
+        if (error) throw error;
+        return signedTxXdr;
+      } catch (err) {
+        throw walletError(err);
+      }
+    },
+    [address],
+  );
 
   const signAuthEntry = useCallback(
     async (preimageXdrBase64: string): Promise<AuthEntrySignature> => {
       if (!address) throw new Error('Wallet not connected');
-      // Prefer the multi-wallet kit; fall back to Freighter directly.
+      const opts = { networkPassphrase: NETWORK, address };
       try {
-        const res = await (await loadKit()).signAuthEntry(preimageXdrBase64, {
-          networkPassphrase: NETWORK,
-          address,
-        });
+        const res = otherWallet.current
+          ? await (await loadKit()).signAuthEntry(preimageXdrBase64, opts)
+          : await freighterSignAuthEntry(preimageXdrBase64, opts);
+        if ('error' in res && res.error) throw res.error;
         if (!res.signedAuthEntry) throw new Error('Empty auth-entry signature');
         return {
           signature: Buffer.from(res.signedAuthEntry, 'base64'),
-          publicKey: res.signerAddress ?? address,
+          publicKey: res.signerAddress || address,
         };
-      } catch {
-        const res = await freighterSignAuthEntry(preimageXdrBase64, { address });
-        if (res.error) throw new Error(res.error.message ?? 'Auth-entry signing failed');
-        if (!res.signedAuthEntry) throw new Error('Empty auth-entry signature');
-        return {
-          signature: Buffer.from(res.signedAuthEntry, 'base64'),
-          publicKey: res.signerAddress ?? address,
-        };
+      } catch (err) {
+        throw walletError(err);
       }
     },
     [address],
@@ -226,6 +262,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         publicKey: address,
         isConnected: !!address,
         isConnecting,
+        isReady,
         connect,
         disconnect,
         signTransaction,

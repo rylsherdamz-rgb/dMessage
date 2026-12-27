@@ -47,7 +47,7 @@ export function ChatShell({
   }, [sidebarOpen]);
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="flex h-dvh flex-col">
       <Nav />
       <div className="relative flex flex-1 overflow-hidden">
         {/* Mobile sidebar overlay */}
@@ -62,10 +62,10 @@ export function ChatShell({
         {/* Sidebar */}
         <aside
           className={`
-            fixed inset-y-0 left-0 z-40 w-[85vw] max-w-[320px] border-r-2 border-[var(--border-strong)] bg-[var(--bg-surface)] transition-transform duration-200 ease-out
-            md:relative md:z-auto md:w-80 md:max-w-none md:translate-x-0
+            fixed inset-y-0 left-0 z-40 w-[85vw] max-w-[320px] border-r-2 border-[var(--border-strong)] bg-[var(--bg-surface)] transition-[transform,visibility] duration-200 ease-out
+            md:visible md:relative md:z-auto md:w-80 md:max-w-none md:translate-x-0
             lg:w-96
-            ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
+            ${sidebarOpen ? 'translate-x-0' : 'invisible -translate-x-full'}
           `}
         >
           <div className="flex h-full flex-col overflow-hidden pt-14 md:pt-0">
@@ -80,7 +80,7 @@ export function ChatShell({
             <button
               onClick={() => setSidebarOpen(true)}
               aria-label="Open conversations"
-              className="flex h-10 w-10 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--accent)] active:scale-95"
+              className="flex h-10 w-10 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-text)] active:scale-95"
             >
               {activeId ? (
                 <ArrowLeft className="h-5 w-5" strokeWidth={2} />

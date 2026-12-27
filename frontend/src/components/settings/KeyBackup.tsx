@@ -106,7 +106,7 @@ export function KeyBackup({
       {message && (
         <p
           role="status"
-          className={`mt-3 font-mono text-[11px] ${message.ok ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}`}
+          className={`mt-3 font-mono text-[11px] ${message.ok ? 'text-[var(--accent-text)]' : 'text-[var(--danger-text)]'}`}
         >
           {message.text}
         </p>

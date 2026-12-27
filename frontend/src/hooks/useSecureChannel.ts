@@ -4,15 +4,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { profileKey, useProfile } from '@/hooks/useProfile';
-import { safetyNumber, sealMessage, type MessageBody } from '@/lib/crypto';
+import { isUsableKey, safetyNumber, sealMessage, type MessageBody } from '@/lib/crypto';
 import {
   acceptPeerKey,
   adoptLegacyKey,
   findKey,
+  getPeer,
   observePeerKey,
   setPeerVerified,
   type PeerRecord,
 } from '@/lib/keystore';
+import { THREAD_KEY } from '@/hooks/useMessages';
 import { readProfile } from '@/lib/registry';
 
 export type ChannelStatus =
@@ -25,9 +27,20 @@ export type ChannelStatus =
   | 'self-key-missing'
   /** The peer has no published key, so nothing can be encrypted to them. */
   | 'peer-unregistered'
+  /** The peer published something that is not a usable key. */
+  | 'peer-key-invalid'
   /** The peer's key differs from the one accepted earlier. */
   | 'peer-key-changed'
   | 'ready';
+
+/** Everything derived from one exact pair of published keys. */
+interface Checked {
+  key: string;
+  hasKey: boolean;
+  usable: boolean;
+  record: PeerRecord | null;
+  number: string | null;
+}
 
 /**
  * Resolves whether messages to `peer` can be encrypted right now. `seal` is only
@@ -42,52 +55,61 @@ export function useSecureChannel(peer: string) {
   const myPub = mine.data?.encryptionPubkey;
   const peerPub = theirs.data?.encryptionPubkey;
 
-  const [record, setRecord] = useState<PeerRecord | null>(null);
-  const [hasKey, setHasKey] = useState<boolean | null>(null);
-  const [number, setNumber] = useState<string | null>(null);
+  const previousPub = theirs.data?.previousPubkey;
 
-  // localStorage is the source of truth for keys and pins; sync it into state.
-  const refresh = useCallback(() => {
+  // Results are kept with the keys they belong to. After an account or key change
+  // the old ones no longer match, so they can't be shown or verified by mistake.
+  const key = [address, peer, myPub, peerPub].join('|');
+  const [checked, setChecked] = useState<Checked | null>(null);
+  const current = checked?.key === key ? checked : null;
+
+  useEffect(() => {
     if (!address) return;
-    if (myPub) {
-      adoptLegacyKey(address, myPub);
-      setHasKey(!!findKey(address, myPub));
-    }
-    setRecord(peerPub ? observePeerKey(address, peer, peerPub) : null);
-  }, [address, peer, myPub, peerPub]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    refresh();
-  }, [refresh]);
-
-  useEffect(() => {
     let cancelled = false;
-    if (!address || !myPub || !peerPub) return;
-    void safetyNumber({ address, pub: myPub }, { address: peer, pub: peerPub }).then((n) => {
-      if (!cancelled) setNumber(n);
-    });
+    void (async () => {
+      const usable = !!peerPub && (await isUsableKey(peerPub));
+      const number =
+        usable && myPub
+          ? await safetyNumber({ address, pub: myPub }, { address: peer, pub: peerPub })
+          : null;
+      if (cancelled) return;
+      if (myPub) adoptLegacyKey(address, myPub);
+      setChecked({
+        key,
+        number,
+        usable,
+        hasKey: !!myPub && !!findKey(address, myPub),
+        record: usable ? observePeerKey(address, peer, peerPub, previousPub) : null,
+      });
+    })();
     return () => {
       cancelled = true;
     };
-  }, [address, peer, myPub, peerPub]);
+  }, [key, address, peer, myPub, peerPub, previousPub]);
+
+  /** Re-reads the peer's record after the user changed it. */
+  const refresh = useCallback(() => {
+    if (!address) return;
+    const record = getPeer(address, peer);
+    setChecked((c) => (c?.key === key ? { ...c, record } : c));
+  }, [address, peer, key]);
 
   let status: ChannelStatus;
   // `data` survives a failed poll, so one bad request doesn't block the chat.
   if (mine.data === undefined || theirs.data === undefined)
     status = mine.isError || theirs.isError ? 'error' : 'loading';
   else if (!myPub) status = 'self-unregistered';
-  else if (hasKey === null) status = 'loading';
-  else if (!hasKey) status = 'self-key-missing';
+  else if (!current) status = 'loading';
+  else if (!current.hasKey) status = 'self-key-missing';
   else if (!peerPub) status = 'peer-unregistered';
-  else if (record?.keys[0] !== peerPub) status = 'loading';
-  else if (record.accepted !== peerPub) status = 'peer-key-changed';
+  else if (!current.usable) status = 'peer-key-invalid';
+  else if (current.record?.accepted !== peerPub) status = 'peer-key-changed';
   else status = 'ready';
 
   const seal = useCallback(
     async (body: MessageBody): Promise<Uint8Array> => {
-      const key = address && myPub ? findKey(address, myPub) : null;
-      if (status !== 'ready' || !address || !key || !peerPub) {
+      const own = address && myPub ? findKey(address, myPub) : null;
+      if (status !== 'ready' || !address || !own || !peerPub) {
         throw new Error('Secure channel is not ready');
       }
       // Polling can lag behind a rotation, so check once more before encrypting.
@@ -100,7 +122,7 @@ export function useSecureChannel(peer: string) {
         body,
         sender: address,
         recipient: peer,
-        senderKey: key,
+        senderKey: own,
         recipientPub: peerPub,
       });
     },
@@ -111,7 +133,9 @@ export function useSecureChannel(peer: string) {
     if (!address || !peerPub) return;
     acceptPeerKey(address, peer, peerPub);
     refresh();
-  }, [address, peer, peerPub, refresh]);
+    // Messages under this key no longer need a warning.
+    void client.invalidateQueries({ queryKey: [THREAD_KEY] });
+  }, [address, peer, peerPub, refresh, client]);
 
   const setVerified = useCallback(
     (verified: boolean) => {
@@ -127,7 +151,7 @@ export function useSecureChannel(peer: string) {
     seal,
     accept,
     setVerified,
-    verified: !!peerPub && record?.verified === peerPub,
-    safetyNumber: number,
+    verified: !!peerPub && current?.record?.verified === peerPub,
+    safetyNumber: current?.number ?? null,
   };
 }

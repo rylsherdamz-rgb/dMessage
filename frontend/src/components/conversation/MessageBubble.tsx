@@ -6,10 +6,11 @@ import { Check, CheckCheck, File, Download, Loader2, LockOpen, KeyRound } from '
 import { motion } from 'framer-motion';
 import { Avatar } from '@/components/ui/Avatar';
 import { useProfile } from '@/hooks/useProfile';
-import type { MessageData } from '@/hooks/useMessages';
+import { bodyQuery, type MessageData } from '@/hooks/useMessages';
 import { isCid, type FileRef } from '@/lib/crypto';
+import { displayName } from '@/lib/registry';
 import { relativeTime } from '@/lib/time';
-import { downloadBlob, fetchLegacyPayload, getIpfsUrl, resolveBody } from '@/lib/ipfs';
+import { downloadBlob, fetchLegacyPayload, getIpfsUrl } from '@/lib/ipfs';
 
 /**
  * Image types safe to render. The type comes from this list, never from the
@@ -29,6 +30,8 @@ function imageType(filename?: string): string | undefined {
   return IMAGE_TYPES[filename?.split('.').pop()?.toLowerCase() ?? ''];
 }
 
+const MAX_SHOWN = 10_000;
+
 interface MessageBubbleProps {
   message: MessageData;
   isOwn: boolean;
@@ -38,18 +41,11 @@ interface MessageBubbleProps {
 export function MessageBubble({ message, isOwn, index }: MessageBubbleProps) {
   const { sender, timestamp, read, state } = message;
   const { data: senderProfile } = useProfile(sender);
-  const displayName = senderProfile?.username
-    ? `@${senderProfile.username}`
-    : `${sender.slice(0, 6)}…`;
+  const name = displayName(sender, senderProfile);
 
   // Long messages and attachments live on IPFS behind an encrypted pointer.
   const pointer = message.body?.p;
-  const resolved = useQuery({
-    queryKey: ['message-body', pointer?.c],
-    enabled: !!pointer,
-    queryFn: () => resolveBody(pointer!),
-    staleTime: Infinity,
-  });
+  const resolved = useQuery(bodyQuery(pointer));
   const body = pointer ? resolved.data : message.body;
 
   // Messages from before encryption shipped may be a bare CID of public JSON.
@@ -64,6 +60,9 @@ export function MessageBubble({ message, isOwn, index }: MessageBubbleProps) {
   const loading = (!!pointer && resolved.isPending) || (!!legacyCid && legacy.isPending);
   const failed = (!!pointer && resolved.isError) || (!!legacyCid && legacy.isError);
   const text = state === 'plain' ? (legacyCid ? legacy.data?.t : message.content) : body?.t;
+  const [expanded, setExpanded] = useState(false);
+  // A peer can send megabytes of text, which would freeze the page.
+  const shown = expanded ? text : text?.slice(0, MAX_SHOWN);
   const timeStr = relativeTime(timestamp);
 
   return (
@@ -75,19 +74,19 @@ export function MessageBubble({ message, isOwn, index }: MessageBubbleProps) {
         isOwn ? 'ml-auto flex-row-reverse' : 'mr-auto'
       }`}
       role="article"
-      aria-label={`Message from ${displayName}, ${timeStr}${read ? ', read' : ''}`}
+      aria-label={`Message from ${name}, ${timeStr}${read ? ', read' : ''}`}
     >
       {!isOwn && <Avatar seed={sender} size={24} className="mb-5 sm:h-7 sm:w-7" />}
       <div className="min-w-0">
         {!isOwn && (
           <p className="mb-1 ml-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-            {displayName}
+            {name}
           </p>
         )}
         <div
           className={`border-2 px-3 py-2 sm:px-4 sm:py-2.5 ${
             isOwn
-              ? 'border-[var(--accent)] bg-black text-[var(--accent)]'
+              ? 'border-[var(--accent)] bg-black text-[var(--accent-text)]'
               : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text)]'
           }`}
         >
@@ -107,7 +106,15 @@ export function MessageBubble({ message, isOwn, index }: MessageBubbleProps) {
           )}
           {text && (
             <p className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words sm:text-sm">
-              {text}
+              {shown}
+              {shown !== text && (
+                <button
+                  onClick={() => setExpanded(true)}
+                  className="mt-2 block text-[11px] font-bold underline underline-offset-2"
+                >
+                  Show all ({text.length.toLocaleString()} characters)
+                </button>
+              )}
             </p>
           )}
           {body?.f && (
@@ -132,17 +139,26 @@ export function MessageBubble({ message, isOwn, index }: MessageBubbleProps) {
         >
           {state === 'plain' && (
             <span
-              className="flex items-center gap-1 text-[var(--amber)]"
+              className="flex items-center gap-1 text-[var(--amber-text)]"
               title="Sent without encryption. Anyone can read it on the public blockchain."
             >
               <LockOpen className="h-3 w-3" strokeWidth={2} aria-hidden />
               Not encrypted
             </span>
           )}
+          {message.unconfirmed && (
+            <span
+              className="flex items-center gap-1 text-[var(--amber-text)]"
+              title="Written with an encryption key you have not accepted. It may not be from the person you know."
+            >
+              <KeyRound className="h-3 w-3" strokeWidth={2} aria-hidden />
+              Unconfirmed key
+            </span>
+          )}
           <span>{timeStr}</span>
           {isOwn &&
             (read ? (
-              <CheckCheck className="h-3 w-3 text-[var(--accent)]" strokeWidth={2} />
+              <CheckCheck className="h-3 w-3 text-[var(--accent-text)]" strokeWidth={2} />
             ) : (
               <Check className="h-3 w-3 text-[var(--text-faint)]" strokeWidth={2} />
             ))}
@@ -157,7 +173,7 @@ function Attachment({ file }: { file: FileRef }) {
   const type = imageType(file.n);
   const [requested, setRequested] = useState(!!type);
   const { data, isError, isFetching, refetch } = useQuery({
-    queryKey: ['attachment', file.c],
+    queryKey: ['attachment', file.c, file.k],
     enabled: requested,
     queryFn: async () =>
       new Blob([await downloadBlob(file)], { type: type ?? 'application/octet-stream' }),

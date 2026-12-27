@@ -1,14 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ProsePage, Section } from '@/components/marketing/Prose';
-import { REPO_URL } from '@/lib/site';
+import { REPO_URL, pageMetadata } from '@/lib/site';
 
-export const metadata: Metadata = {
-  title: 'Security: what is encrypted and what is not',
-  description:
-    'How dMessage encrypts messages between Stellar wallets, what stays public on-chain, the known limits, and how to report a vulnerability.',
-  alternates: { canonical: '/security' },
-};
+export const metadata: Metadata = pageMetadata(
+  '/security',
+  'Security: what is encrypted and what is not',
+  'How dMessage encrypts messages between Stellar wallets, what stays public on-chain, the known limits, and how to report a vulnerability.',
+);
 
 export default function SecurityPage() {
   return (
@@ -20,11 +19,11 @@ export default function SecurityPage() {
       <Section title="What is encrypted">
         <ul>
           <li>
-            <strong>Message text.</strong> Your browser encrypts it with AES-256-GCM before it is
+            <strong>Message text.</strong>{' '}Your browser encrypts it with AES-256-GCM before it is
             sent. The key comes from an ECDH P-256 exchange between you and your contact.
           </li>
           <li>
-            <strong>Attachments and their filenames.</strong> Each file gets its own random key.
+            <strong>Attachments and their filenames.</strong>{' '}Each file gets its own random key.
             IPFS stores only the encrypted bytes.
           </li>
         </ul>
@@ -50,24 +49,37 @@ export default function SecurityPage() {
       <Section title="Known limits">
         <ul>
           <li>
-            <strong>No forward secrecy.</strong> If someone obtains your private key, they can read
+            <strong>No forward secrecy.</strong>{' '}If someone obtains your private key, they can read
             past messages sent to or from it, not only future ones.
           </li>
           <li>
-            <strong>Keys live in browser storage.</strong> Malware or a malicious extension on your
+            <strong>Keys live in browser storage.</strong>{' '}Malware or a malicious extension on your
             device could read them.
           </li>
           <li>
-            <strong>Older messages were not encrypted.</strong> Versions before this one wrote
+            <strong>You trust the website.</strong>{' '}The encryption code is delivered by this site.
+            Whoever controls the site could change it. You can run your own copy from the source.
+          </li>
+          <li>
+            <strong>Ads share the site&apos;s address.</strong>{' '}Public pages load Google ads, and
+            the chat app never does. Both use the same browser storage, so a malicious ad script on
+            a public page could reach your keys.
+          </li>
+          <li>
+            <strong>First contact is taken on trust.</strong>{' '}The app accepts the first key it sees
+            for a contact. Compare safety numbers to be sure it is theirs.
+          </li>
+          <li>
+            <strong>Older messages were not encrypted.</strong>{' '}Versions before this one wrote
             message text to the chain in the clear. The app marks those messages &ldquo;Not
             encrypted&rdquo;. They cannot be removed from the blockchain.
           </li>
           <li>
-            <strong>No independent audit.</strong> The contracts and the encryption code have only
+            <strong>No independent audit.</strong>{' '}The contracts and the encryption code have only
             been reviewed internally.
           </li>
           <li>
-            <strong>Testnet.</strong> dMessage runs on the Stellar test network, which is reset from
+            <strong>Testnet.</strong>{' '}dMessage runs on the Stellar test network, which is reset from
             time to time. Don&apos;t rely on it for anything you can&apos;t afford to lose.
           </li>
         </ul>

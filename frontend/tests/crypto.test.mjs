@@ -20,24 +20,52 @@ import {
 const A = 'GALICE';
 const B = 'GBOB';
 const CID = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
+/** Throwaway keys, made for this test only. */
+const VECTOR = {
+  "alice": {
+    "pub": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+BvoZ2vn6woKhVUxC0YWjWDTZ1EkDZhrw//KJN8njR5SfoHafedqM//LKKBOSFr6e1A0ePy+ihiIfVCTlqxEXg==",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "-BvoZ2vn6woKhVUxC0YWjWDTZ1EkDZhrw__KJN8njR4",
+      "y": "Un6B2n3najP_yyigTkha-ntQNHj8vooYiH1Qk5asRF4",
+      "d": "gqQCE_Nk8LAZL033xXCBooskd8MjvBS4SV7wkp3FzuE"
+    }
+  },
+  "bob": {
+    "pub": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtJYUVvrCenm6yBU4EO4UY6cyKuYPtYErEXyUNtPY9CfRK1k5T09BbjzA0nbo8QFAp6UlKMhB5cKmYNTBnuwEUw==",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "tJYUVvrCenm6yBU4EO4UY6cyKuYPtYErEXyUNtPY9Cc",
+      "y": "0StZOU9PQW48wNJ26PEBQKelJSjIQeXCpmDUwZ7sBFM",
+      "d": "n9ItWGB1c58e6XeXhrVmI0Rjc5cpQUIVDY460CETiZA"
+    }
+  },
+  "envelope": "0wGxuZwhlVYrvGh+jK6OiOLkjxlr9suSxv2dVA0jhwUB4svf+2qPjWWr8e75HhSuL7tyrEUJUGLQwPpGEF6CsUEsf6hR0g==",
+  "safetyNumber": "98140 62547 42325 60517 24785 68793 06192 07479 35052 95865 09036 21827"
+};
+
 const alice = await generateKeyPair();
 const bob = await generateKeyPair();
 const mallory = await generateKeyPair();
 
 const seal = (body, over = {}) =>
   sealMessage({ body, sender: A, recipient: B, senderKey: alice, recipientPub: bob.pub, ...over });
-const bobOpens = (envelope, over = {}) =>
-  openMessage({
-    envelope, sender: A, recipient: B, me: B, myKeys: [bob], peerPubs: [alice.pub], ...over,
-  });
+const bobOpens = async (envelope, over = {}) =>
+  (
+    await openMessage({
+      envelope, sender: A, recipient: B, me: B, myKeys: [bob], peerPubs: [alice.pub], ...over,
+    })
+  ).body;
 
 test('recipient and sender can both open a message', async () => {
   const envelope = await seal({ t: 'hello 👋' });
   assert.deepEqual(await bobOpens(envelope), { t: 'hello 👋' });
   const own = await openMessage({
-    envelope, sender: A, recipient: B, me: A, myKeys: [alice], peerPubs: [bob.pub],
+    envelope, sender: A, recipient: B, me: A, myKeys: [alice], peerPubs: [mallory.pub, bob.pub],
   });
-  assert.deepEqual(own, { t: 'hello 👋' });
+  assert.deepEqual(own, { body: { t: 'hello 👋' }, peerPub: bob.pub });
 });
 
 test('envelope hides the plaintext and is never valid UTF-8 text', async () => {
@@ -80,6 +108,15 @@ test('a message cannot be reflected or re-attributed', async () => {
   const envelope = await seal({ t: 'hi' });
   await assert.rejects(bobOpens(envelope, { sender: B, recipient: A }));
   await assert.rejects(bobOpens(envelope, { sender: 'GMALLORY' }));
+});
+
+test('a message cannot be reflected even between equal keys', async () => {
+  // With one shared keypair only the authenticated addresses tell the directions apart.
+  const envelope = await seal({ t: 'hi' }, { recipientPub: alice.pub });
+  const open = (sender, recipient) =>
+    openMessage({ envelope, sender, recipient, me: B, myKeys: [alice], peerPubs: [alice.pub] });
+  assert.equal((await open(A, B)).body.t, 'hi');
+  await assert.rejects(open(B, A));
 });
 
 test('a third party cannot open or forge messages', async () => {
@@ -128,11 +165,16 @@ test('safety number matches on both sides and changes with any key', async () =>
     n,
     await safetyNumber({ address: A, pub: mallory.pub }, { address: B, pub: bob.pub }),
   );
+  assert.notEqual(
+    n,
+    await safetyNumber({ address: 'GOTHER', pub: alice.pub }, { address: B, pub: bob.pub }),
+  );
 });
 
 test('backup needs the right passphrase and sane parameters', async () => {
   const file = await encryptBackup({ keys: [alice] }, 'correct horse battery');
   assert.ok(!file.includes(alice.jwk.d));
+  assert.ok(JSON.parse(file).iterations >= 600_000);
   assert.deepEqual(await decryptBackup(file, 'correct horse battery'), { keys: [alice] });
   await assert.rejects(decryptBackup(file, 'wrong'), /Wrong passphrase/);
   await assert.rejects(decryptBackup('nope', 'x'), /not a dMessage backup/);
@@ -143,4 +185,18 @@ test('backup needs the right passphrase and sane parameters', async () => {
 test('mismatched keypairs are rejected on import', async () => {
   await assertKeyPair(alice);
   await assert.rejects(assertKeyPair({ pub: bob.pub, jwk: alice.jwk }));
+});
+
+test('an envelope written by an earlier version still opens', async () => {
+  // Fixed input and output: any change to the format or key derivation breaks this.
+  const { alice, bob, envelope } = VECTOR;
+  const { body } = await openMessage({
+    envelope: Uint8Array.from(Buffer.from(envelope, 'base64')),
+    sender: A, recipient: B, me: B, myKeys: [bob], peerPubs: [alice.pub],
+  });
+  assert.deepEqual(body, { t: 'known answer' });
+  assert.equal(
+    await safetyNumber({ address: A, pub: alice.pub }, { address: B, pub: bob.pub }),
+    VECTOR.safetyNumber,
+  );
 });

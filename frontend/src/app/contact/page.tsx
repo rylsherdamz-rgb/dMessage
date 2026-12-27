@@ -3,27 +3,13 @@ import { AdSense } from '@/components/ads/AdSense';
 import { ContactForm } from '@/components/landing/ContactForm';
 import { SiteHeader } from '@/components/marketing/SiteHeader';
 import { Footer } from '@/components/landing/Footer';
+import { pageMetadata } from '@/lib/site';
 
-export const metadata: Metadata = {
-  title: 'Contact us',
-  alternates: { canonical: '/contact' },
-  description:
-    'Get in touch with the dMessage team. Submit a bug report, feature request, partnership enquiry, or general question.',
-  keywords: [
-    'contact dMessage',
-    'dMessage support',
-    'decentralized messaging',
-    'bug report',
-    'feature request',
-    'Stellar blockchain',
-  ],
-  openGraph: {
-    title: 'Contact Us — dMessage',
-    description:
-      'Have a question or feedback? Reach out to the dMessage team. We read every message.',
-    type: 'website',
-  },
-};
+export const metadata: Metadata = pageMetadata(
+  '/contact',
+  'Contact us',
+  'Send the dMessage team a bug report, feature request, security report or question.',
+);
 
 export default function ContactPage() {
   return (

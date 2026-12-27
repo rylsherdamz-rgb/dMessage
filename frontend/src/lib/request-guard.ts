@@ -53,6 +53,25 @@ export function createDailyBudget(limit: () => number) {
   };
 }
 
+/** Like {@link createDailyBudget}, with a separate allowance for every key. */
+export function createDailyShares(limit: () => number) {
+  let day = -1;
+  let shares = new Map<string, ReturnType<typeof createDailyBudget>>();
+  return (key: string, amount: number, now = Date.now()): boolean => {
+    const today = Math.floor(now / 86_400_000);
+    if (today !== day) {
+      day = today;
+      shares = new Map();
+    }
+    let take = shares.get(key);
+    if (!take) {
+      if (shares.size >= MAX_TRACKED) return false;
+      shares.set(key, (take = createDailyBudget(limit)));
+    }
+    return take(amount, now);
+  };
+}
+
 /** Client IP. Vercel overwrites these headers, so clients can't spoof them there. */
 export function clientIp(req: Request): string {
   return (

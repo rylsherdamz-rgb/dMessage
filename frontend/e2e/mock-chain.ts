@@ -31,6 +31,11 @@ export class MockChain {
   profiles = new Map<string, Profile>();
   inboxes = new Map<string, Message[]>();
   blobs = new Map<string, Buffer>();
+  conversations = new Map<string, string[]>();
+  /** Contract methods that currently fail, as in an outage. */
+  broken = new Set<string>();
+  /** Accept transactions but let them fail on the ledger. */
+  failOnLedger = false;
   private clock = 1_800_000_000;
 
   inbox(owner: string): Message[] {
@@ -51,6 +56,7 @@ export class MockChain {
       );
     const u64 = (n: number) => nativeToScVal(n, { type: 'u64' });
 
+    if (this.broken.has(method)) throw new Error('contract trapped');
     switch (method) {
       case 'get_user': {
         const p = this.profiles.get(args[0] as string);
@@ -81,7 +87,25 @@ export class MockChain {
         );
       }
       case 'get_user_conversations':
-        return xdr.ScVal.scvVec([]);
+        return xdr.ScVal.scvVec(
+          (this.conversations.get(args[0] as string) ?? []).map((peer) =>
+            symbolMap({
+              conversation_id: xdr.ScVal.scvBytes(Buffer.alloc(32)),
+              last_updated: u64(1),
+              peer_address: new Address(peer).toScVal(),
+            }),
+          ),
+        );
+      case 'ensure_conversation': {
+        const [, a, b] = args as string[];
+        if (commit) {
+          for (const [owner, peer] of [[a, b], [b, a]]) {
+            const list = this.conversations.get(owner) ?? [];
+            if (!list.includes(peer)) this.conversations.set(owner, [...list, peer]);
+          }
+        }
+        return xdr.ScVal.scvVoid();
+      }
       case 'register_user':
         if (commit) {
           this.profiles.set(args[0] as string, {
@@ -145,7 +169,7 @@ export class MockChain {
           ],
         };
       case 'sendTransaction':
-        this.invoke(params.transaction as string, true);
+        this.invoke(params.transaction as string, !this.failOnLedger);
         return { status: 'PENDING', hash: 'ab'.repeat(32), latestLedger: 1, latestLedgerCloseTime: '1' };
       case 'getTransaction':
         return this.confirmed;
@@ -169,7 +193,7 @@ export class MockChain {
       signatures: [],
     });
     return {
-      status: 'SUCCESS',
+      status: this.failOnLedger ? 'FAILED' : 'SUCCESS',
       latestLedger: 2,
       latestLedgerCloseTime: '1',
       oldestLedger: 1,

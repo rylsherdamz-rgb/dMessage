@@ -7,7 +7,6 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { StellarMascot } from '@/components/hero/StellarMascot';
 import { LogoMark } from '@/components/hero/LogoMark';
-import { WalletConnector } from '@/components/wallet/WalletConnector';
 import { NetworkBadge } from '@/components/ui/NetworkBadge';
 
 const NAV_LINKS = [
@@ -51,14 +50,14 @@ export function HeroScene() {
             <a
               key={l.href}
               href={l.href}
-              className="font-mono text-xs uppercase tracking-[0.2em] text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
+              className="font-mono text-xs uppercase tracking-[0.2em] text-[var(--text-muted)] transition-colors hover:text-[var(--accent-text)]"
             >
               {l.label}
             </a>
           ))}
           <Link
             href="/dashboard"
-            className="font-mono text-xs uppercase tracking-[0.2em] text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
+            className="font-mono text-xs uppercase tracking-[0.2em] text-[var(--text-muted)] transition-colors hover:text-[var(--accent-text)]"
           >
             App
           </Link>
@@ -114,8 +113,19 @@ export function HeroScene() {
             Start Chatting
             <ArrowRight className="h-4 w-4" strokeWidth={2.5} aria-hidden />
           </Link>
-          <WalletConnector />
+          <a
+            href="#how"
+            className="brutal flex items-center bg-[var(--bg-surface)] px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--text)] sm:px-8 sm:py-4 sm:text-sm"
+          >
+            How it works
+          </a>
         </motion.div>
+        <p className="max-w-sm text-center font-mono text-[11px] leading-relaxed text-[var(--text-muted)]">
+          Free on the Stellar test network. No phone number or email.{' '}
+          <Link href="/security" className="underline hover:text-[var(--accent-text)]">
+            What&apos;s private?
+          </Link>
+        </p>
       </div>
 
       {/* Scroll cue -> features */}
@@ -128,7 +138,7 @@ export function HeroScene() {
         className="absolute bottom-8 left-1/2 z-10 -translate-x-1/2 sm:bottom-12"
       >
         <div className="group flex flex-col items-center gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-[0.3em] text-[var(--text-muted)] transition-colors group-hover:text-[var(--accent)]">
+          <span className="font-mono text-[10px] uppercase tracking-[0.3em] text-[var(--text-muted)] transition-colors group-hover:text-[var(--accent-text)]">
             Scroll
           </span>
           <motion.div

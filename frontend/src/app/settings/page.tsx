@@ -23,11 +23,16 @@ import { InviteButton } from '@/components/ui/InviteButton';
 import { KeyBackup } from '@/components/settings/KeyBackup';
 import { adoptLegacyKey, findKey, getKeyring } from '@/lib/keystore';
 import { CONTRACT_IDS } from '@/lib/stellar';
-import { registerUser, validateUsername } from '@/lib/registry';
-import { waitForSponsoredTransaction } from '@/lib/gasless';
+import { displayName, registerUser, validateUsername } from '@/lib/registry';
 import { useTheme } from '@/lib/theme';
 
 export default function SettingsPage() {
+  const { address } = useWallet();
+  // Keyed so a typed name or passphrase never carries over to another account.
+  return <Settings key={address ?? 'none'} />;
+}
+
+function Settings() {
   const { isConnected, address, disconnect, signTransaction, signAuthEntry } = useWallet();
   const { data: profile, isLoading, refetch } = useProfile(address);
   const { theme, toggle: toggleTheme } = useTheme();
@@ -77,24 +82,24 @@ export default function SettingsPage() {
     setSaving(true);
     setStatus(null);
     try {
-      const result = await registerUser(address, name, signTransaction, signAuthEntry, {
+      const write = await registerUser(address, name, signTransaction, signAuthEntry, {
         rotateKey,
       });
       setKeyVersion((v) => v + 1);
-      setStatus('Profile submitted — confirming on-chain.');
-      void waitForSponsoredTransaction(result.hash)
-        .then(() => {
-          setStatus(
-            rotateKey
-              ? 'New encryption key published. Save a fresh backup.'
-              : 'Profile updated on-chain.',
-          );
-          return refetch();
-        })
-        .catch((confirmationError) => {
-          console.error('[Settings] registration confirmation failed:', confirmationError);
-          setStatus('Profile transaction did not confirm — please try again.');
-        });
+      setStatus('Submitted. Waiting for the network to confirm…');
+      // Stay busy until then: another change now would start from the old profile
+      // and could undo this one.
+      try {
+        await write.confirm();
+      } catch (err) {
+        console.error('[Settings] not confirmed:', err);
+        setStatus('The network did not confirm the change. Please try again.');
+        return;
+      }
+      await refetch();
+      setStatus(
+        rotateKey ? 'New encryption key published. Save a fresh backup.' : 'Profile updated on-chain.',
+      );
     } catch (err) {
       console.error('[Settings] register failed:', err);
       setStatus('Registration failed. The username may be taken, or the wallet declined.');
@@ -129,7 +134,7 @@ export default function SettingsPage() {
         <div className="flex flex-col gap-6">
           {/* Profile / identity */}
           <section className="brutal-static bg-[var(--bg-surface)] p-6">
-            <div className="mb-5 flex items-center gap-2 text-[var(--accent)]">
+            <div className="mb-5 flex items-center gap-2 text-[var(--accent-text)]">
               <CircleUserRound className="h-4 w-4" strokeWidth={2} aria-hidden />
               <h2 className="font-mono text-xs uppercase tracking-[0.15em]">Profile</h2>
             </div>
@@ -144,18 +149,19 @@ export default function SettingsPage() {
                   <Avatar seed={address ?? 'anon'} size={56} online />
                   <div className="min-w-0">
                     <p className="truncate font-mono text-sm font-black tracking-tight text-[var(--text)]">
-                      {profile?.username ? `@${profile.username}` : 'Unregistered'}
+                      {profile && address ? displayName(address, profile) : 'Unregistered'}
                     </p>
                     <p className="truncate font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
                       {truncated}
                     </p>
                   </div>
                 </div>
-                <label className="mb-2 block font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">
+                <label htmlFor="username" className="mb-2 block font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">
                   Username
                 </label>
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <input
+                    id="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="satoshi"
@@ -164,7 +170,7 @@ export default function SettingsPage() {
                   <button
                     onClick={() => handleRegister()}
                     disabled={saving || !username.trim()}
-                    className="brutal-accent flex items-center justify-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)] disabled:opacity-30"
+                    className="brutal-accent flex items-center justify-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-text)] disabled:opacity-30"
                   >
                     {saving ? '…' : profile ? 'Update' : 'Register'}
                   </button>
@@ -180,14 +186,14 @@ export default function SettingsPage() {
 
           {/* Encryption keys */}
           <section className="brutal-static bg-[var(--bg-surface)] p-6">
-            <div className="mb-5 flex items-center gap-2 text-[var(--cyan)]">
+            <div className="mb-5 flex items-center gap-2 text-[var(--cyan-text)]">
               <KeyRound className="h-4 w-4" strokeWidth={2} aria-hidden />
               <h2 className="font-mono text-xs uppercase tracking-[0.15em]">Encryption Keys</h2>
             </div>
 
             <div className="flex items-center gap-2">
               <ShieldCheck
-                className={`h-4 w-4 ${keyActive ? 'text-[var(--accent)]' : 'text-[var(--amber)]'}`}
+                className={`h-4 w-4 ${keyActive ? 'text-[var(--accent-text)]' : 'text-[var(--amber-text)]'}`}
                 strokeWidth={2}
                 aria-hidden
               />
@@ -234,7 +240,7 @@ export default function SettingsPage() {
 
           {/* Appearance */}
           <section className="brutal-static bg-[var(--bg-surface)] p-6">
-            <div className="mb-5 flex items-center gap-2 text-[var(--amber)]">
+            <div className="mb-5 flex items-center gap-2 text-[var(--amber-text)]">
               {theme === 'light' ? <Sun className="h-4 w-4" strokeWidth={2} aria-hidden /> : <Moon className="h-4 w-4" strokeWidth={2} aria-hidden />}
               <h2 className="font-mono text-xs uppercase tracking-[0.15em]">Appearance</h2>
             </div>
@@ -258,7 +264,7 @@ export default function SettingsPage() {
 
           {/* Account */}
           <section className="brutal-static bg-[var(--bg-surface)] p-6">
-            <div className="mb-5 flex items-center gap-2 text-[var(--violet)]">
+            <div className="mb-5 flex items-center gap-2 text-[var(--violet-text)]">
               <KeyRound className="h-4 w-4" strokeWidth={2} aria-hidden />
               <h2 className="font-mono text-xs uppercase tracking-[0.15em]">Account</h2>
             </div>
@@ -273,10 +279,10 @@ export default function SettingsPage() {
                   <button
                     onClick={copyAddress}
                     aria-label="Copy address"
-                    className="text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
+                    className="text-[var(--text-muted)] transition-colors hover:text-[var(--accent-text)]"
                   >
                     {copied ? (
-                      <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={2} />
+                      <Check className="h-4 w-4 text-[var(--accent-text)]" strokeWidth={2} />
                     ) : (
                       <Copy className="h-4 w-4" strokeWidth={2} />
                     )}
@@ -296,7 +302,7 @@ export default function SettingsPage() {
 
               <button
                 onClick={() => disconnect()}
-                className="brutal mt-2 flex w-fit items-center gap-2 bg-[var(--bg)] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-[var(--danger)]"
+                className="brutal mt-2 flex w-fit items-center gap-2 bg-[var(--bg)] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-[var(--danger-text)]"
               >
                 <LogOut className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
                 Disconnect
@@ -305,7 +311,10 @@ export default function SettingsPage() {
           </section>
 
           {status && (
-            <p className="brutal-static bg-[var(--bg-inset)] p-4 font-mono text-xs text-[var(--accent)]">
+            <p
+              role="status"
+              className="brutal-static sticky bottom-4 bg-[var(--bg-inset)] p-4 font-mono text-xs text-[var(--accent-text)]"
+            >
               {status}
             </p>
           )}

@@ -13,16 +13,17 @@ import { Nav } from '@/components/layout/Nav';
 import { MessageBubble } from '@/components/conversation/MessageBubble';
 import { Avatar } from '@/components/ui/Avatar';
 import { Spinner } from '@/components/ui/Spinner';
-import { useMessages, THREAD_KEY } from '@/hooks/useMessages';
+import { bodyQuery, useMessages, THREAD_KEY } from '@/hooks/useMessages';
 import { useSecureChannel } from '@/hooks/useSecureChannel';
 import { ChannelNotice } from '@/components/conversation/ChannelNotice';
 import { SafetyPanel } from '@/components/conversation/SafetyPanel';
 import { useProfile } from '@/hooks/useProfile';
-import { useArchive } from '@/hooks/useArchive';
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { CONTRACT_IDS } from '@/lib/stellar';
 import { arg } from '@/lib/soroban';
-import { waitForSponsoredTransaction, writeMaybeSponsored } from '@/lib/gasless';
+import { hideChats, openChat } from '@/lib/chats';
+import { writeMaybeSponsored } from '@/lib/gasless';
+import { displayName as nameFor } from '@/lib/registry';
 import type { MessageBody } from '@/lib/crypto';
 import { compactBody, uploadFile } from '@/lib/ipfs';
 import { INBOX_PAGES, markSeen } from '@/lib/inbox';
@@ -30,10 +31,24 @@ import { isStellarAddress } from '@/lib/site';
 
 export default function ConversationPage() {
   const { id } = useParams<{ id: string }>();
+  const { address } = useWallet();
   if (!isStellarAddress(id)) return <InvalidAddress />;
-  // Keyed so drafts, attachments and search never carry over to another peer.
-  return <Conversation key={id} peerAddress={id} />;
+  // Keyed so drafts, attachments and search never carry over to another peer
+  // or, after switching accounts in the wallet, to another of the user's identities.
+  return <Conversation key={`${address}|${id}`} peerAddress={id} />;
 }
+
+/** A message handed to the network but not yet seen on it. */
+interface Outgoing {
+  id: number;
+  body: MessageBody;
+  /** What the user wrote, for display. */
+  label: string;
+  failed: boolean;
+}
+
+/** Close enough to the end to keep following new messages. */
+const FOLLOW_PX = 120;
 
 function InvalidAddress() {
   return (
@@ -45,7 +60,7 @@ function InvalidAddress() {
           Conversation links end in a 56-character address that starts with G. Check the link and
           try again.
         </p>
-        <Link href="/dashboard" className="font-mono text-xs text-[var(--accent)] underline">
+        <Link href="/dashboard" className="font-mono text-xs text-[var(--accent-text)] underline">
           Back to chats
         </Link>
       </main>
@@ -57,7 +72,6 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
   const router = useRouter();
   const { address, isConnected, signTransaction, signAuthEntry } = useWallet();
   const queryClient = useQueryClient();
-  const { hide } = useArchive();
   const [pages, setPages] = useState(INBOX_PAGES);
   const {
     data: thread,
@@ -72,6 +86,8 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
+  const nextId = useRef(0);
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const previewUrl = useMemo(() => {
@@ -89,7 +105,8 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
     if (!messages) return null;
     return new Fuse(messages, {
       keys: ['content'],
-      threshold: 0.4,
+      threshold: 0.3,
+      ignoreLocation: true, // otherwise only the start of a message is searched
       includeMatches: true,
     });
   }, [messages]);
@@ -99,11 +116,28 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
     return fuse.search(searchQuery.trim());
   }, [searchQuery, fuse]);
 
-  const matchedIndices = useMemo(() => (searchResults ?? []).map((r) => r.item ? messages?.indexOf(r.item) ?? -1 : -1).filter((i) => i >= 0), [searchResults, messages]);
-  const displayMessages = useMemo(() => {
-    if (searchResults && searchQuery.trim()) return searchResults.map((r) => r.item);
-    return messages ?? [];
-  }, [searchResults, searchQuery, messages]);
+  const displayMessages = useMemo(
+    () => searchResults?.map((r) => r.item) ?? messages ?? [],
+    [searchResults, messages],
+  );
+  const searching = !!searchResults;
+  const matchCount = searchResults?.length ?? 0;
+  const activeMatch = Math.min(searchMatchIdx, Math.max(0, matchCount - 1));
+  const stepMatch = (by: 1 | -1) =>
+    matchCount > 0 && setSearchMatchIdx((activeMatch + by + matchCount) % matchCount);
+
+  // Long messages are fetched as they scroll into view. Searching needs all of them.
+  useEffect(() => {
+    if (!showSearch || !messages) return;
+    const missing = messages.flatMap((m) => {
+      const ref = m.body?.p;
+      return ref && !queryClient.getQueryState(bodyQuery(ref).queryKey) ? [ref] : [];
+    });
+    if (missing.length === 0) return;
+    void Promise.allSettled(missing.map((ref) => queryClient.fetchQuery(bodyQuery(ref)))).then(() =>
+      queryClient.invalidateQueries({ queryKey: [THREAD_KEY] }),
+    );
+  }, [showSearch, messages, queryClient]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual's API returns functions that cannot be memoized safely
@@ -111,23 +145,44 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
     count: displayMessages.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 80,
+    getItemKey: (i) => displayMessages[i].id,
     overscan: 10,
   });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Rows are measured as they render, so jump by index: the container's
-  // scrollHeight is only an estimate until then.
-  // Keyed on the newest message, so loading older ones doesn't jump back down.
-  const newest = messages?.at(-1);
-  const newestId = newest && `${newest.timestamp}|${newest.sender}|${newest.content}`;
-  const lastIndex = useRef(0);
+  // Follow the conversation while the user is at its end, and leave them alone when
+  // they scrolled up. The total height also changes as rows are measured and images
+  // load, and following that keeps the last message fully visible.
+  const atEnd = useRef(true);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (el) atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_PX;
+  };
+  const totalSize = virtualizer.getTotalSize();
+  const lastId = messages?.at(-1)?.id;
   useEffect(() => {
-    lastIndex.current = (messages?.length ?? 0) - 1;
-  }, [messages]);
+    const el = scrollRef.current;
+    if (!searching && atEnd.current && el) el.scrollTop = el.scrollHeight;
+  }, [totalSize, lastId, searching, outgoing.length]);
+
   useEffect(() => {
-    if (newestId) virtualizer.scrollToIndex(lastIndex.current, { align: 'end' });
-  }, [newestId, virtualizer]);
+    if (searching && matchCount) virtualizer.scrollToIndex(activeMatch, { align: 'center' });
+  }, [searching, matchCount, activeMatch, searchQuery, virtualizer]);
+
+  // Older messages are added above. Return to the one that was on top.
+  const anchor = useRef<string | null>(null);
+  const loadOlder = () => {
+    anchor.current = messages?.[virtualizer.range?.startIndex ?? 0]?.id ?? null;
+    atEnd.current = false;
+    setPages((p) => p + INBOX_PAGES);
+  };
+  useEffect(() => {
+    if (loadingOlder || !anchor.current || !messages) return;
+    const index = messages.findIndex((m) => m.id === anchor.current);
+    anchor.current = null;
+    if (index > 0) virtualizer.scrollToIndex(index, { align: 'start' });
+  }, [loadingOlder, messages, virtualizer]);
 
   useEffect(() => {
     if (!sendError) return;
@@ -150,11 +205,11 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
   }, [peerAddress]);
 
   const { seal } = channel;
-  const sendMessage = useCallback(async (body: MessageBody) => {
+  const sendMessage = useCallback(async (body: MessageBody, label: string) => {
     if (!address || !CONTRACT_IDS.messages) return;
     // Everything that reaches the public chain goes through seal().
     const contentBytes = await seal(body);
-    const result = await writeMaybeSponsored(
+    const write = await writeMaybeSponsored(
       CONTRACT_IDS.messages,
       'send_message',
       [arg.address(address), arg.address(peerAddress), arg.bytes(contentBytes)],
@@ -162,14 +217,20 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
       signTransaction,
       signAuthEntry,
     );
-    void waitForSponsoredTransaction(result.hash)
+    openChat(address, peerAddress);
+    atEnd.current = true;
+    const id = nextId.current++;
+    setOutgoing((all) => [...all, { id, body, label, failed: false }]);
+    void write
+      .confirm()
       .then(async () => {
         await queryClient.invalidateQueries({ queryKey: ['inbox'] });
         await queryClient.invalidateQueries({ queryKey: [THREAD_KEY] });
+        setOutgoing((all) => all.filter((m) => m.id !== id));
       })
-      .catch((confirmationError) => {
-        console.error('[Conversation] message confirmation failed:', confirmationError);
-        setSendError('Your last message was not confirmed on-chain. Send it again.');
+      .catch((err) => {
+        console.error('[Conversation] message not confirmed:', err);
+        setOutgoing((all) => all.map((m) => (m.id === id ? { ...m, failed: true } : m)));
       });
   }, [address, peerAddress, seal, signTransaction, signAuthEntry, queryClient]);
 
@@ -212,22 +273,33 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
       }
       const compact = await compactBody(body);
       setUploading(false);
-      await sendMessage(compact);
+      await sendMessage(compact, [text, attachedFile?.name].filter(Boolean).join('\n'));
       setInput('');
       setAttachedFile(null);
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
     } catch (err) {
       console.error('[ConversationPage] send failed:', err);
-      setSendError(
-        err instanceof Error && /too large|upload|configured|key just changed/i.test(err.message)
-          ? err.message
-          : 'Transaction failed — check your wallet and try again',
-      );
+      setSendError(sendFailure(err));
     } finally {
       setUploading(false);
       setSending(false);
     }
   }, [input, attachedFile, sending, channel.status, sendMessage]);
+
+  const retry = async (message: Outgoing) => {
+    if (sending || channel.status !== 'ready') return;
+    setSending(true);
+    setSendError(null);
+    try {
+      await sendMessage(message.body, message.label);
+      setOutgoing((all) => all.filter((m) => m.id !== message.id));
+    } catch (err) {
+      console.error('[ConversationPage] retry failed:', err);
+      setSendError(sendFailure(err));
+    } finally {
+      setSending(false);
+    }
+  };
 
   if (!isConnected) {
     return (
@@ -238,9 +310,7 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
     );
   }
 
-  const displayName = peerProfile?.username
-    ? `@${peerProfile.username}`
-    : `${peerAddress.slice(0, 6)}…${peerAddress.slice(-4)}`;
+  const displayName = nameFor(peerAddress, peerProfile);
 
   const secure = channel.status === 'ready';
 
@@ -252,7 +322,7 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
           <button
             onClick={() => router.push('/dashboard')}
             aria-label="Back"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--accent)] active:scale-95 sm:h-9 sm:w-9"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-text)] active:scale-95 sm:h-9 sm:w-9"
           >
             <ArrowLeft className="h-5 w-5" strokeWidth={2} />
           </button>
@@ -265,10 +335,10 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
               <button
                 onClick={handleCopyAddress}
                 aria-label="Copy peer address"
-                className="shrink-0 text-[var(--text-faint)] transition-colors hover:text-[var(--accent)]"
+                className="shrink-0 text-[var(--text-faint)] transition-colors hover:text-[var(--accent-text)]"
               >
                 {copiedAddress ? (
-                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={2} />
+                  <Check className="h-3.5 w-3.5 text-[var(--accent-text)]" strokeWidth={2} />
                 ) : (
                   <Copy className="h-3.5 w-3.5" strokeWidth={2} />
                 )}
@@ -279,7 +349,7 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
               aria-expanded={showSafety}
               title="View safety number"
               className={`flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider hover:underline ${
-                secure ? 'text-[var(--accent)]' : 'text-[var(--amber)]'
+                secure ? 'text-[var(--accent-text)]' : 'text-[var(--amber-text)]'
               }`}
             >
               {channel.verified ? (
@@ -302,18 +372,22 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
             onClick={() => { setShowSearch((s) => !s); setSearchQuery(''); }}
             aria-label="Search messages"
             title="Search messages"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--accent)] active:scale-95 sm:h-9 sm:w-9"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-text)] active:scale-95 sm:h-9 sm:w-9"
           >
             <Search className="h-4 w-4" strokeWidth={2} />
           </button>
           <button
             onClick={() => {
-              hide(peerAddress);
+              const lastIncoming = Math.max(
+                0,
+                ...(messages ?? []).filter((m) => m.sender === peerAddress).map((m) => m.timestamp),
+              );
+              if (address) hideChats(address, [{ peer: peerAddress, lastIncoming }]);
               router.push('/dashboard');
             }}
             aria-label="Close conversation"
             title="Close conversation"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)] active:scale-95 sm:h-9 sm:w-9"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-sm text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--danger-text)] active:scale-95 sm:h-9 sm:w-9"
           >
             <X className="h-5 w-5" strokeWidth={2} />
           </button>
@@ -339,32 +413,32 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  if (e.shiftKey) setSearchMatchIdx((i) => i > 0 ? i - 1 : matchedIndices.length - 1);
-                  else setSearchMatchIdx((i) => i < matchedIndices.length - 1 ? i + 1 : 0);
+                  stepMatch(e.shiftKey ? -1 : 1);
                 }
               }}
               placeholder="Search this conversation…"
+              aria-label="Search this conversation"
               className="min-w-0 flex-1 bg-transparent font-mono text-xs text-[var(--text)] outline-none placeholder-[var(--text-faint)] sm:text-sm"
               autoFocus
             />
             {searchQuery.trim() && (
               <span className="shrink-0 font-mono text-[10px] text-[var(--text-faint)]">
-                {matchedIndices.length > 0
-                  ? `${searchMatchIdx + 1}/${matchedIndices.length}`
-                  : '0/0'}
+                {matchCount > 0 ? `${activeMatch + 1}/${matchCount}` : '0/0'}
               </span>
             )}
-            {matchedIndices.length > 1 && (
+            {matchCount > 1 && (
               <>
                 <button
-                  onClick={() => setSearchMatchIdx((i) => i > 0 ? i - 1 : matchedIndices.length - 1)}
-                  className="flex h-8 w-8 items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)]"
+                  aria-label="Previous match"
+                  onClick={() => stepMatch(-1)}
+                  className="flex h-8 w-8 items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-text)]"
                 >
                   <ChevronUp className="h-4 w-4" strokeWidth={2} />
                 </button>
                 <button
-                  onClick={() => setSearchMatchIdx((i) => i < matchedIndices.length - 1 ? i + 1 : 0)}
-                  className="flex h-8 w-8 items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)]"
+                  aria-label="Next match"
+                  onClick={() => stepMatch(1)}
+                  className="flex h-8 w-8 items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-text)]"
                 >
                   <ChevronDown className="h-4 w-4" strokeWidth={2} />
                 </button>
@@ -376,6 +450,7 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
         {/* Messages area */}
         <div
           ref={scrollRef}
+          onScroll={onScroll}
           className="flex flex-1 flex-col gap-1.5 overflow-y-auto bg-grid px-3 py-3 sm:gap-3 sm:px-6 sm:py-6"
           role="log"
           aria-live="polite"
@@ -393,14 +468,14 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
           )}
           {thread?.hasOlder && !searchQuery.trim() && (
             <button
-              onClick={() => setPages((p) => p + INBOX_PAGES)}
+              onClick={loadOlder}
               disabled={loadingOlder}
               className="mx-auto shrink-0 border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 font-mono text-xs text-[var(--text)] hover:border-[var(--accent)] disabled:opacity-40"
             >
               {loadingOlder ? 'Loading…' : 'Load older messages'}
             </button>
           )}
-          {!isLoading && messages?.length === 0 && (
+          {!isLoading && messages?.length === 0 && outgoing.length === 0 && (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 sm:px-6">
               <Avatar seed={peerAddress} size={64} />
               <PeerProfile address={peerAddress} />
@@ -412,21 +487,14 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
             </div>
           )}
           {displayMessages.length > 0 && (
-            <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
+            <div style={{ height: `${totalSize}px`, position: 'relative', flexShrink: 0 }}>
               {virtualizer.getVirtualItems().map((virtualItem) => {
                 const msg = displayMessages[virtualItem.index];
-                const origIdx = messages?.indexOf(msg) ?? virtualItem.index;
-                const isSearchMatch = matchedIndices.includes(origIdx) && searchQuery.trim();
-                const isActiveMatch = isSearchMatch && matchedIndices[searchMatchIdx] === origIdx;
+                const isActiveMatch = searching && virtualItem.index === activeMatch;
                 return (
                   <div
-                    key={`${msg.timestamp}-${origIdx}`}
-                    ref={(el) => {
-                      virtualizer.measureElement(el);
-                      if (isActiveMatch && el) {
-                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                      }
-                    }}
+                    key={virtualItem.key}
+                    ref={virtualizer.measureElement}
                     data-index={virtualItem.index}
                     className={`absolute left-0 w-full ${isActiveMatch ? 'ring-2 ring-[var(--accent)] ring-inset' : ''}`}
                     style={{ transform: `translateY(${virtualItem.start}px)` }}
@@ -441,11 +509,37 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
               })}
             </div>
           )}
+          {!searching &&
+            outgoing.map((m) => (
+              <div key={m.id} className="ml-auto max-w-[88%] shrink-0 sm:max-w-[75%]">
+                <p className="border-2 border-dashed border-[var(--border-strong)] bg-black px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-[var(--accent-text)] opacity-80 sm:px-4 sm:text-sm">
+                  {m.label.slice(0, 1_000)}
+                </p>
+                <p className="mt-1 flex justify-end gap-3 font-mono text-[10px] text-[var(--text-muted)]">
+                  {m.failed ? (
+                    <>
+                      <span role="alert" className="text-[var(--danger-text)]">Not sent</span>
+                      <button onClick={() => retry(m)} disabled={sending || !secure} className="underline disabled:opacity-40">
+                        Try again
+                      </button>
+                      <button
+                        onClick={() => setOutgoing((all) => all.filter((x) => x.id !== m.id))}
+                        className="underline"
+                      >
+                        Discard
+                      </button>
+                    </>
+                  ) : (
+                    'Sending…'
+                  )}
+                </p>
+              </div>
+            ))}
         </div>
 
         {/* Error banner */}
         {sendError && (
-          <div className="border-t-2 border-[var(--danger)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[10px] text-[var(--danger)] sm:px-4 sm:text-xs">
+          <div className="border-t-2 border-[var(--danger)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[10px] text-[var(--danger-text)] sm:px-4 sm:text-xs">
             {sendError}
           </div>
         )}
@@ -469,8 +563,9 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
               </span>
               <button
                 type="button"
+                aria-label="Remove attachment"
                 onClick={() => { setAttachedFile(null); if (fileInputRef.current) fileInputRef.current.value = ''; }}
-                className="flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-faint)] hover:text-[var(--danger)]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-faint)] hover:text-[var(--danger-text)]"
               >
                 <X className="h-3.5 w-3.5" strokeWidth={2} />
               </button>
@@ -500,7 +595,9 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
                 }}
                 placeholder={secure ? 'Type an encrypted message…' : 'Sending is off until this chat can be encrypted'}
                 aria-label="Message"
-                disabled={sending || !secure}
+                // Read-only rather than disabled while sending, which would drop the focus.
+                readOnly={sending}
+                disabled={!secure}
                 rows={1}
                 className="brutal-input min-w-0 w-full resize-none bg-[var(--bg)] px-3 py-2.5 font-mono text-xs text-[var(--text)] placeholder-[var(--text-muted)] disabled:opacity-40 sm:px-4 sm:py-3 sm:text-sm"
               />
@@ -525,7 +622,7 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
               type="submit"
               disabled={sending || !secure || (!input.trim() && !attachedFile)}
               aria-label="Send"
-              className="brutal-accent flex h-10 w-10 shrink-0 items-center justify-center gap-2 bg-black text-[var(--accent)] disabled:opacity-30 sm:h-auto sm:w-auto sm:px-5 sm:py-3"
+              className="brutal-accent flex h-10 w-10 shrink-0 items-center justify-center gap-2 bg-black text-[var(--accent-text)] disabled:opacity-30 sm:h-auto sm:w-auto sm:px-5 sm:py-3"
             >
               {uploading ? (
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
@@ -543,12 +640,19 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
   );
 }
 
+function sendFailure(err: unknown): string {
+  return err instanceof Error &&
+    /too large|upload|configured|key just changed|test XLM|busy|rejected/i.test(err.message)
+    ? err.message
+    : 'Transaction failed — check your wallet and try again';
+}
+
 function PeerProfile({ address }: { address: string }) {
   const { data: profile } = useProfile(address);
   return (
     <div className="text-center">
       <p className="font-mono text-sm font-black tracking-tight text-[var(--text)]">
-        {profile?.username ? `@${profile.username}` : `${address.slice(0, 6)}…${address.slice(-4)}`}
+        {nameFor(address, profile)}
       </p>
       <p className="mt-0.5 font-mono text-[10px] text-[var(--text-faint)]">{address}</p>
     </div>

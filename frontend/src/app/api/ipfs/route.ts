@@ -3,6 +3,7 @@ import { MAX_UPLOAD_BYTES } from '@/lib/limits';
 import {
   clientIp,
   createDailyBudget,
+  createDailyShares,
   createRateLimiter,
   originAllowed,
   readBody,
@@ -24,6 +25,9 @@ const takeBudget = createDailyBudget(
   () => Number(process.env.IPFS_DAILY_MB_CAP || 200) * 1_000_000,
 );
 
+// No single visitor may use up everyone's allowance.
+const takeShare = createDailyShares(() => 40_000_000);
+
 export async function POST(req: Request) {
   if (!originAllowed(req, process.env.RELAY_ALLOWED_ORIGINS)) {
     return NextResponse.json({ error: 'Origin not allowed' }, { status: 403 });
@@ -42,6 +46,13 @@ export async function POST(req: Request) {
   const body = await readBody(req, MAX_UPLOAD_BYTES);
   if (!body) return NextResponse.json({ error: 'File is too large' }, { status: 413 });
   if (body.length === 0) return NextResponse.json({ error: 'Empty upload' }, { status: 400 });
+  const ip = clientIp(req);
+  if (!takeShare(ip, body.length)) {
+    return NextResponse.json(
+      { error: 'You have reached your upload limit for today.' },
+      { status: 429 },
+    );
+  }
   if (!takeBudget(body.length)) {
     console.error('[ipfs] daily upload cap reached');
     return NextResponse.json(
@@ -64,6 +75,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ cid: IpfsHash });
   } catch (err) {
     takeBudget(-body.length);
+    takeShare(ip, -body.length);
     console.error('[ipfs] pin failed:', (err as Error).message);
     return NextResponse.json({ error: 'Upload failed. Try again.' }, { status: 502 });
   }

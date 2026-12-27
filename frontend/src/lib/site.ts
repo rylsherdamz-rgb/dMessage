@@ -5,6 +5,33 @@ export const SITE_URL = (
 
 export const REPO_URL = 'https://github.com/rylsherdamz-rgb/dMessage';
 
+/**
+ * Search and link-preview metadata for one public page. Next.js replaces
+ * `openGraph` and `twitter` as a whole, so every page has to repeat all of it.
+ */
+export function pageMetadata(path: string, title: string, description: string) {
+  return {
+    title,
+    description,
+    alternates: { canonical: path },
+    openGraph: {
+      title,
+      description,
+      url: path,
+      siteName: 'dMessage',
+      type: 'website' as const,
+      locale: 'en_US',
+      images: ['/opengraph-image'],
+    },
+    twitter: {
+      card: 'summary_large_image' as const,
+      title,
+      description,
+      images: ['/opengraph-image'],
+    },
+  };
+}
+
 /** Ed25519 account address, e.g. GABC… */
 export function isStellarAddress(value: string): boolean {
   return /^G[A-Z2-7]{55}$/.test(value);

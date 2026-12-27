@@ -3,28 +3,13 @@ import { AdSense } from '@/components/ads/AdSense';
 import { AboutUs } from '@/components/landing/AboutUs';
 import { SiteHeader } from '@/components/marketing/SiteHeader';
 import { Footer } from '@/components/landing/Footer';
+import { pageMetadata } from '@/lib/site';
 
-export const metadata: Metadata = {
-  title: 'About us',
-  alternates: { canonical: '/about' },
-  description:
-    'Learn about dMessage: who we are, why we built a decentralised end-to-end encrypted messaging platform on Stellar Soroban, and what we stand for.',
-  keywords: [
-    'about dMessage',
-    'decentralized messaging',
-    'privacy',
-    'end-to-end encryption',
-    'Stellar blockchain',
-    'open source',
-    'web3 messaging',
-  ],
-  openGraph: {
-    title: 'About Us — dMessage',
-    description:
-      'dMessage is a decentralised, end-to-end encrypted messaging platform built on Stellar Soroban. Escape the surveillance. Own your conversations.',
-    type: 'website',
-  },
-};
+export const metadata: Metadata = pageMetadata(
+  '/about',
+  'About us',
+  'Why we built dMessage, an open source encrypted messenger for Stellar wallets, what we stand for, and what comes next.',
+);
 
 export default function AboutPage() {
   return (

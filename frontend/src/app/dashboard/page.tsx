@@ -24,7 +24,7 @@ export default function DashboardPage() {
     <ChatShell>
       <div className="bg-grid flex flex-1 flex-col items-center justify-center gap-6 overflow-y-auto px-6 py-10 text-center">
         <div className="brutal flex h-16 w-16 items-center justify-center bg-[var(--bg-surface)]">
-          <MessagesSquare className="h-7 w-7 text-[var(--accent)]" strokeWidth={1.75} aria-hidden />
+          <MessagesSquare className="h-7 w-7 text-[var(--accent-text)]" strokeWidth={1.75} aria-hidden />
         </div>
         <div>
           <h1 className="font-mono text-xl font-black tracking-tight text-[var(--text)]">
@@ -38,7 +38,7 @@ export default function DashboardPage() {
         <div className="flex flex-col gap-3">
           <Link
             href="/settings"
-            className="brutal-accent flex items-center gap-3 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)]"
+            className="brutal-accent flex items-center gap-3 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]"
           >
             <QrCode className="h-4 w-4" strokeWidth={2} />
             Share your QR code

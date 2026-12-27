@@ -114,6 +114,16 @@ export function importPublicKey(b64: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('spki', fromB64(b64), ECDH, true, []);
 }
 
+/** Whether `b64` is a public key that messages can be encrypted to. */
+export async function isUsableKey(b64: unknown): Promise<boolean> {
+  try {
+    await importPublicKey(b64 as string);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Throws unless `pair` is a matching P-256 keypair (guards backup import). */
 export async function assertKeyPair(pair: StoredKeyPair): Promise<void> {
   await importPrivate(pair.jwk);
@@ -250,7 +260,8 @@ export async function sealMessage(opts: {
 /**
  * Opens an envelope sent in either direction between `me` and the peer.
  * `myKeys` / `peerPubs` may contain retired keys; the key ids pick the right one.
- * Throws if no key matches or authentication fails.
+ * Throws if no key matches or authentication fails. Also returns the peer key that
+ * matched, so the caller can tell whether the user ever accepted it.
  */
 export async function openMessage(opts: {
   envelope: Uint8Array;
@@ -259,7 +270,7 @@ export async function openMessage(opts: {
   me: string;
   myKeys: StoredKeyPair[];
   peerPubs: string[];
-}): Promise<MessageBody> {
+}): Promise<{ body: MessageBody; peerPub: string }> {
   const { envelope, sender, recipient, me, myKeys, peerPubs } = opts;
   if (!isEnvelope(envelope)) throw new Error('Not an encrypted envelope');
 
@@ -283,7 +294,7 @@ export async function openMessage(opts: {
       );
       const { type, data } = unpad(new Uint8Array(plain));
       const text = new TextDecoder().decode(data);
-      return type === TYPE_JSON ? parseBody(text) : { t: text };
+      return { body: type === TYPE_JSON ? parseBody(text) : { t: text }, peerPub: theirs };
     }
   }
   throw new Error('No matching key on this device');

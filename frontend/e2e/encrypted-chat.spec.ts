@@ -232,3 +232,139 @@ test('a wallet other than Freighter stays connected across page loads', async ({
   await expect(page.getByText(xbull.slice(0, 4)).first()).toBeVisible();
   await expect(page.getByText(freighter)).toHaveCount(0);
 });
+
+const sidebar = (page: Page) => page.getByRole('complementary');
+const chatLink = (page: Page, address: string) =>
+  sidebar(page).locator(`a[href="/conversation/${address}"]`);
+
+test('a chat opens even if it cannot be listed on-chain, and can be closed and reopened', async ({
+  browser,
+}) => {
+  const chain = new MockChain();
+  chain.broken.add('ensure_conversation');
+  const alice = await user(browser, chain);
+  const bob = await user(browser, chain);
+  await register(alice.page, 'alice');
+  await register(bob.page, 'bob');
+
+  const start = async () => {
+    await alice.page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    await alice.page.getByLabel('Stellar address to message').fill(bob.address);
+    await alice.page.getByRole('button', { name: 'Start' }).click();
+    await expect(alice.page).toHaveURL(new RegExp(bob.address));
+  };
+  await start();
+  await expect(composer(alice.page)).toBeEnabled();
+  await expect(chatLink(alice.page, bob.address)).toContainText('@bob');
+
+  await alice.page.locator('header').getByRole('button', { name: 'Close conversation' }).click();
+  await expect(alice.page).toHaveURL(/dashboard/);
+  await expect(chatLink(alice.page, bob.address)).toHaveCount(0);
+  await start();
+  await expect(chatLink(alice.page, bob.address)).toBeVisible();
+
+  // Closed again: a new message brings it back.
+  await alice.page.locator('header').getByRole('button', { name: 'Close conversation' }).click();
+  await expect(chatLink(alice.page, bob.address)).toHaveCount(0);
+  await bob.page.goto(`/conversation/${alice.address}`);
+  await send(bob.page, 'are you there?');
+  await expect(chatLink(alice.page, bob.address)).toBeVisible({ timeout: 25_000 });
+});
+
+test('a flooded or unreadable on-chain list does not hide real chats', async ({ browser }) => {
+  const { chain, alice, bob } = await pair(browser);
+  await send(bob.page, 'the real one');
+  chain.conversations.set(
+    alice.address,
+    Array.from({ length: 40 }, () => Keypair.random().publicKey()),
+  );
+  await alice.page.goto('/dashboard');
+  await expect(chatLink(alice.page, bob.address)).toBeVisible();
+  await expect(sidebar(alice.page).getByText('Show 35 more without messages')).toBeVisible();
+  await alice.page.getByLabel('Filter conversations').fill('bob');
+  await expect(sidebar(alice.page).getByRole('link')).toHaveCount(1);
+
+  chain.broken.add('get_user_conversations');
+  await alice.page.reload();
+  await expect(chatLink(alice.page, bob.address)).toBeVisible();
+  await expect(sidebar(alice.page).getByText("Couldn't load all conversations")).toBeVisible({
+    timeout: 20_000,
+  });
+});
+
+test('a message that fails on the ledger can be sent again', async ({ browser }) => {
+  const { chain, alice, bob } = await pair(browser);
+  await expect(composer(alice.page)).toBeEnabled();
+  chain.failOnLedger = true;
+  await send(alice.page, 'do not lose me');
+  await expect(alice.page.getByText('Not sent')).toBeVisible();
+  await expect(alice.page.getByText('do not lose me')).toBeVisible();
+
+  chain.failOnLedger = false;
+  await alice.page.getByRole('button', { name: 'Try again' }).click();
+  await expect(alice.page.getByText('Not sent')).toBeHidden();
+  await expect(alice.page.getByText('do not lose me')).toHaveCount(1);
+  await expect(bob.page.getByText('do not lose me')).toBeVisible({ timeout: 15_000 });
+  expect(chain.inbox(bob.address)).toHaveLength(1);
+});
+
+test('messages sent before a rotation open even in a chat never opened before', async ({
+  browser,
+}) => {
+  const chain = new MockChain();
+  const alice = await user(browser, chain);
+  const bob = await user(browser, chain);
+  await register(alice.page, 'alice');
+  await register(bob.page, 'bob');
+  await alice.page.goto(`/conversation/${bob.address}`);
+  await send(alice.page, 'sent with the old key');
+  await alice.page.goto('/settings');
+  await alice.page.getByRole('button', { name: 'Rotate key' }).click();
+  await expect(alice.page.getByText('New encryption key published')).toBeVisible();
+
+  const later = await user(browser, chain, bob.keypair);
+  const state = await bob.context.storageState();
+  await later.context.addInitScript((items) => {
+    for (const { name, value } of items) if (name.includes(':keys:')) localStorage.setItem(name, value);
+  }, state.origins[0].localStorage);
+  await later.page.goto(`/conversation/${alice.address}`);
+  await expect(later.page.getByText('sent with the old key')).toBeVisible({ timeout: 15_000 });
+});
+
+test('search finds text in long messages and jumps between matches', async ({ browser }) => {
+  const { chain, alice, bob } = await pair(browser);
+  await send(alice.page, `${'filler words '.repeat(30)} pineapple`);
+  for (let i = 0; i < 40; i++) chain.push(alice.address, bob.address, Buffer.from(`note ${i}`));
+  await send(alice.page, 'pineapple again');
+  await expect(bob.page.getByText('pineapple again')).toBeVisible({ timeout: 15_000 });
+  await bob.page.getByRole('button', { name: 'Search messages' }).click();
+  await bob.page.getByLabel('Search this conversation').fill('pineapple');
+  await expect(bob.page.getByText('1/2')).toBeVisible({ timeout: 15_000 });
+  await bob.page.getByRole('button', { name: 'Next match' }).click();
+  await expect(bob.page.getByText('2/2')).toBeVisible();
+});
+
+test('scrolling up is not interrupted by a new message', async ({ browser }) => {
+  const { chain, alice, bob } = await pair(browser);
+  for (let i = 0; i < 60; i++) chain.push(alice.address, bob.address, Buffer.from(`note ${i}`));
+  const log = bob.page.getByRole('log');
+  await expect(bob.page.getByText('note 59')).toBeInViewport({ timeout: 15_000 });
+  await log.evaluate((el) => el.scrollTo(0, 0));
+  await expect(bob.page.getByText('note 0', { exact: true })).toBeInViewport();
+  chain.push(alice.address, bob.address, Buffer.from('a late arrival'));
+  await bob.page.waitForTimeout(8_000); // longer than one poll
+  await expect(bob.page.getByText('note 0', { exact: true })).toBeInViewport();
+});
+
+test('disconnecting lasts across a reload', async ({ browser }) => {
+  const chain = new MockChain();
+  const alice = await user(browser, chain);
+  await register(alice.page, 'alice');
+  await alice.page.goto('/settings');
+  await alice.page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(alice.page.getByRole('heading', { name: 'Connect Wallet' })).toBeVisible();
+  await alice.page.reload();
+  await expect(alice.page.getByRole('heading', { name: 'Connect Wallet' })).toBeVisible();
+  await alice.page.waitForTimeout(3_500); // Freighter's watcher polls every 3 s
+  await expect(alice.page.getByRole('heading', { name: 'Connect Wallet' })).toBeVisible();
+});

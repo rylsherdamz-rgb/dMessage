@@ -41,7 +41,7 @@ export function HowItWorks() {
       <div className="mx-auto w-full max-w-6xl px-6 py-28">
         <Reveal>
           <div className="flex items-center gap-3">
-            <span className="status-dot bg-[var(--cyan)] text-[var(--cyan)]" />
+            <span className="status-dot bg-[var(--cyan)] text-[var(--cyan-text)]" />
             <span className="font-mono text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">
               How it works
             </span>
@@ -57,10 +57,10 @@ export function HowItWorks() {
           {STEPS.map((s, i) => (
             <Reveal key={s.no} delay={i * 0.08}>
               <div className="group relative h-full bg-[var(--bg-surface)] p-7 transition-colors hover:bg-[var(--bg-elevated)]">
-                <span className="font-mono text-5xl font-black leading-none text-[var(--border-strong)] transition-colors group-hover:text-[var(--accent)]">
+                <span className="font-mono text-5xl font-black leading-none text-[var(--text-faint)] transition-colors group-hover:text-[var(--accent-text)]">
                   {s.no}
                 </span>
-                <h3 className="mt-6 font-mono text-lg font-black tracking-tight text-white">
+                <h3 className="mt-6 font-mono text-lg font-black tracking-tight text-[var(--text)]">
                   {s.title}
                 </h3>
                 <p className="mt-3 font-mono text-xs leading-relaxed text-[var(--text-muted)]">
@@ -69,7 +69,7 @@ export function HowItWorks() {
                 {i < STEPS.length - 1 && (
                   <ArrowRight
                     aria-hidden
-                    className="absolute right-4 top-7 hidden text-[var(--accent)] lg:block"
+                    className="absolute right-4 top-7 hidden text-[var(--accent-text)] lg:block"
                     strokeWidth={2}
                   />
                 )}

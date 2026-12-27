@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
-import { isStellarAddress } from '@/lib/site';
+import { isStellarAddress, pageMetadata } from '@/lib/site';
 
 type Props = { params: Promise<{ address: string }> };
 
@@ -15,10 +15,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const title = 'You have an invite to chat privately';
   const description = `${short(address)} wants to talk on dMessage: encrypted messages between Stellar wallets, with no phone number or email.`;
   return {
-    title,
-    description,
-    openGraph: { title, description },
-    twitter: { card: 'summary_large_image', title, description },
+    ...pageMetadata(`/invite/${address}`, title, description),
     // Personal links: previewable when shared, but kept out of search results.
     robots: { index: false },
   };
@@ -54,7 +51,7 @@ export default async function InvitePage({ params }: Props) {
         <p className="break-all">{address}</p>
         <p className="mt-3">
           New here?{' '}
-          <Link href="/security" className="text-[var(--accent)] underline">
+          <Link href="/security" className="text-[var(--accent-text)] underline">
             See what is and isn&apos;t private
           </Link>
         </p>

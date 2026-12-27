@@ -15,7 +15,7 @@ audit referenced in the project README prior to mainnet deployment.
 | ID | Severity | Contract | Issue | Status |
 |----|----------|----------|-------|--------|
 | H-1 | High | messages | Unbounded inbox `Vec` → permanent inbox DoS via spam | ✅ Fixed |
-| H-2 | High | social_graph | Unsolicited + unbounded conversation-list growth (no participant check) | ✅ Fixed |
+| H-2 | High | social_graph | Unsolicited + unbounded conversation-list growth (no participant check) | ⚠️ Partly fixed, see O-1 |
 | M-1 | Medium | all three | No persistent-storage TTL bumping → entries can be archived (liveness) | ✅ Fixed |
 | M-2 | Medium | user_registry | `encryption_pubkey` not validated (empty/wrong length breaks E2EE) | ✅ Fixed |
 | M-3 | Medium | user_registry | No username uniqueness → impersonation | ✅ Fixed |
@@ -29,6 +29,28 @@ audit referenced in the project README prior to mainnet deployment.
 > storage schema. The fixed contracts must be **rebuilt and redeployed**, and the
 > frontend/`deployment.json` repointed. Existing testnet data does not migrate
 > automatically.
+
+---
+
+## Still Open (added 2026-12-27)
+
+A later internal review reproduced these against the current code. Each needs a contract change and a
+redeployment; the web app works around the first three.
+
+- **O-1 (High, social_graph): anyone can fill a victim's conversation list.** The participant check in
+  H-2 is met by an attacker who is one of the two participants. With 1,024 throwaway addresses they
+  reach `MAX_CONVERSATIONS`, and then nobody can add a conversation for the victim. *App:* the chat list
+  no longer depends on this one, and a chat opens even if it can't be listed. *Fix:* write only the
+  caller's own list.
+- **O-2 (Medium, messages): inbox spam.** H-1 stops an inbox from breaking, but sending is still free
+  for the sender's purposes and unlimited. Spam pushes real messages out of the pages the app reads
+  first. *App:* older pages load on request. *Fix:* per-sender limits or a contact allowlist.
+- **O-3 (Medium, messages): two messages to one inbox in the same ledger conflict**, and one fails.
+  *App:* sponsored messages are sent again automatically, others can be with one click.
+- **O-4 (Medium, user_registry): look-alike usernames.** Uniqueness compares bytes, and any text is
+  accepted. *App:* usernames outside `a-z 0-9 _` are not shown. *Fix:* check the characters on-chain.
+- **O-5 (Low, messages): `mark_all_read` loops over the whole inbox** and fails once it is large. The
+  app doesn't call it.
 
 ---
 
@@ -56,8 +78,8 @@ DataKey::Msg(Address, u32)        // (recipient, index) -> InboxMessage
 
 `send_message` is now O(1): it reads the count, writes a single new `Msg` entry, and
 increments the count. `get_messages` reads only the requested page. `mark_as_read`
-updates a single entry. No single entry grows without bound, so the spam-to-brick
-vector is closed. A per-message content cap (`MAX_CONTENT_LEN = 256` bytes — enough
+updates a single entry. No single entry grows without bound, so spam can't break an
+inbox. It can still bury messages; see O-2. A per-message content cap (`MAX_CONTENT_LEN = 256` bytes — enough
 for an IPFS CID) was also added (see L-4).
 
 ### H-2 — Anyone can inject unbounded entries into any user's conversation list (social_graph_gasless)
@@ -74,7 +96,7 @@ entry-size DoS as H-1, plus an O(n) dedup scan per call.
 
 **Fix.** `ensure_conversation` and `ensure_conversation_sponsored` now require
 `caller == user_a || caller == user_b`, so only a participant can create a
-conversation. This closes the third-party griefing/DoS vector. As defense in depth,
+conversation. An attacker can still take part themselves; see O-1. As defense in depth,
 a `MAX_CONVERSATIONS` cap (1024) bounds the per-user list, and TTL is bumped on
 write.
 
@@ -185,7 +207,7 @@ reconciliation. No code change; documented here and worth a README clarification
 ## Verification
 
 All three crates: `cargo test` passes and `cargo build` succeeds after the fixes.
-Regression tests were added for each finding (participant-auth rejection, pubkey
+Regression tests cover most findings, but not TTL extension (M-1) (participant-auth rejection, pubkey
 length, username uniqueness, `created_at` preservation, content cap, out-of-range
 `mark_as_read`, and pagination edge cases). See the `#[cfg(test)]` module in each
 contract.

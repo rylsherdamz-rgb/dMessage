@@ -5,7 +5,7 @@ import {
   decryptBackup,
   encryptBackup,
   generateKeyPair,
-  importPublicKey,
+  isUsableKey,
   type StoredKeyPair,
 } from './crypto';
 
@@ -86,6 +86,8 @@ export interface PeerRecord {
   keys: string[];
   /** The key the user has accepted for sending. */
   accepted: string;
+  /** Every key accepted so far. Missing in records from older versions. */
+  trusted?: string[];
   /** Set when the user compared safety numbers for this exact key. */
   verified?: string;
 }
@@ -103,20 +105,39 @@ function putPeer(me: string, peer: string, record: PeerRecord): PeerRecord {
   return record;
 }
 
-/** Records the peer's currently published key; pins it if it is the first seen. */
-export function observePeerKey(me: string, peer: string, pub: string): PeerRecord {
+/** Keys the user has relied on. Older records don't list them, but keys are newest first. */
+export function trustedKeys(rec: PeerRecord): string[] {
+  return rec.trusted ?? rec.keys.slice(Math.max(0, rec.keys.indexOf(rec.accepted)));
+}
+
+/**
+ * Records the peer's published key, and pins it if it is the first one seen.
+ * `previous` is the key the peer says it replaced; it only helps to open older
+ * messages and is never trusted on a changed contact's word.
+ */
+export function observePeerKey(
+  me: string,
+  peer: string,
+  pub: string,
+  previous?: string | null,
+): PeerRecord {
   const existing = getPeer(me, peer);
-  if (!existing) return putPeer(me, peer, { keys: [pub], accepted: pub });
-  if (existing.keys[0] === pub) return existing;
-  return putPeer(me, peer, {
-    ...existing,
-    keys: [pub, ...existing.keys.filter((k) => k !== pub)],
-  });
+  const known = [pub, ...(existing?.keys ?? []).filter((k) => k !== pub)];
+  const keys = previous && !known.includes(previous) ? [...known, previous] : known;
+  if (!existing) return putPeer(me, peer, { keys, accepted: pub, trusted: keys });
+  if (existing.keys.length === keys.length && existing.keys[0] === pub) return existing;
+  return putPeer(me, peer, { ...existing, trusted: trustedKeys(existing), keys });
 }
 
 export function acceptPeerKey(me: string, peer: string, pub: string): void {
   const rec = getPeer(me, peer);
-  if (rec) putPeer(me, peer, { ...rec, accepted: pub, verified: undefined });
+  if (!rec) return;
+  putPeer(me, peer, {
+    ...rec,
+    accepted: pub,
+    trusted: Array.from(new Set([pub, ...trustedKeys(rec)])),
+    verified: rec.verified === pub ? pub : undefined,
+  });
 }
 
 export function setPeerVerified(me: string, peer: string, pub: string, verified: boolean): void {
@@ -150,19 +171,44 @@ export async function importKeys(
   const keys = Array.isArray(data.keys) ? data.keys : [];
   if (keys.length === 0) throw new Error('Backup contains no keys');
   await Promise.all(keys.map(assertKeyPair));
-  addToRing(address, keys);
-
-  // Local pins win: a restored file must not silently change who we trust.
-  const local = getPeers(address);
-  const merged = { ...local };
+  const restored: Record<string, PeerRecord> = {};
   for (const [peer, rec] of Object.entries(data.peers ?? {})) {
-    const pubs = (Array.isArray(rec?.keys) ? rec.keys : []).filter((k) => typeof k === 'string');
-    if (!pubs.length || !pubs.includes(rec.accepted)) continue;
-    await Promise.all(pubs.map(importPublicKey));
-    merged[peer] = local[peer]
-      ? { ...local[peer], keys: Array.from(new Set([...local[peer].keys, ...pubs])) }
-      : { keys: pubs, accepted: rec.accepted, verified: rec.verified };
+    const clean = await cleanPeer(rec);
+    if (clean) restored[peer] = clean;
+  }
+
+  // Nothing is awaited from here on, so changes made meanwhile are not overwritten.
+  addToRing(address, keys);
+  const merged = getPeers(address);
+  for (const [peer, rec] of Object.entries(restored)) {
+    merged[peer] = mergePeer(merged[peer], rec);
   }
   localStorage.setItem(peersKey(address), JSON.stringify(merged));
   return keys.length;
+}
+
+/** Drops unusable keys, so that one bad contact can't block a whole restore. */
+async function cleanPeer(rec: Partial<PeerRecord> | null): Promise<PeerRecord | null> {
+  if (!rec || !Array.isArray(rec.keys)) return null;
+  const usable = await Promise.all(rec.keys.map(isUsableKey));
+  const keys = rec.keys.filter((_, i) => usable[i]);
+  const { accepted, verified } = rec;
+  if (!accepted || !keys.includes(accepted)) return null;
+  const trusted = trustedKeys({ keys, accepted, trusted: rec.trusted }).filter((k) =>
+    keys.includes(k),
+  );
+  return { keys, accepted, trusted, verified: verified === accepted ? accepted : undefined };
+}
+
+function mergePeer(local: PeerRecord | undefined, backup: PeerRecord): PeerRecord {
+  if (!local) return backup;
+  const keys = Array.from(new Set([...local.keys, ...backup.keys]));
+  if (local.accepted === backup.accepted) {
+    const trusted = Array.from(new Set([...trustedKeys(local), ...trustedKeys(backup)]));
+    return { ...local, keys, trusted, verified: local.verified ?? backup.verified };
+  }
+  // They disagree. Unless the user checked this device's key in person, it may only
+  // have been taken on first sight, so the difference must show as a changed key.
+  const base = local.verified === local.accepted ? local : backup;
+  return { ...base, keys, trusted: trustedKeys(base) };
 }

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
 import {
   clientIp,
+  createDailyBudget,
+  createDailyShares,
   createRateLimiter,
   escapeHtml,
   originAllowed,
@@ -42,6 +44,9 @@ function isValidEmail(email: string): boolean {
 }
 
 const withinLimit = createRateLimiter(5, 60_000);
+// Keeps one sender from flooding the inbox or using up the email quota.
+const takeShare = createDailyShares(() => 5);
+const takeBudget = createDailyBudget(() => 80);
 const MAX_BODY_BYTES = 20_000;
 
 export async function POST(req: NextRequest) {
@@ -105,6 +110,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: 'Email service is not configured. Please try again later.' },
       { status: 503 },
+    );
+  }
+
+  if (!takeShare(clientIp(req), 1) || !takeBudget(1)) {
+    return NextResponse.json(
+      { error: 'The form has reached its limit for today. Please try again tomorrow.' },
+      { status: 429 },
     );
   }
 

@@ -2,6 +2,7 @@
 
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { useProfile } from '@/hooks/useProfile';
+import { displayName } from '@/lib/registry';
 import { motion } from 'framer-motion';
 import { Wallet } from 'lucide-react';
 
@@ -14,10 +15,10 @@ export function WalletConnector({ compact = false }: WalletConnectorProps) {
   const { isConnected, isConnecting, address, connect, disconnect } = useWallet();
   const { data: profile } = useProfile(isConnected ? address : null);
 
-  const truncated = address
-    ? `${address.slice(0, 4)}…${address.slice(-4)}`
-    : '';
-  const label = profile?.username ? `@${profile.username}` : truncated;
+  const label = address ? displayName(address, profile) : '';
+
+  // The button shows who is connected, so say what pressing it does.
+  const action = isConnected ? `Disconnect ${label}` : undefined;
 
   if (compact) {
     return (
@@ -26,9 +27,11 @@ export function WalletConnector({ compact = false }: WalletConnectorProps) {
         whileTap={{ scale: 0.97 }}
         onClick={() => (isConnected ? disconnect() : connect())}
         disabled={isConnecting}
+        aria-label={action}
+        title={action}
         className={`flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider px-3 py-2 font-bold transition-colors sm:gap-2 sm:px-5 sm:py-2.5 sm:text-xs ${
           isConnected
-            ? 'neobrutalist-accent bg-black text-[var(--accent)]'
+            ? 'neobrutalist-accent bg-black text-[var(--accent-text)]'
             : 'neobrutalist bg-[var(--accent)] text-black hover:bg-[var(--accent-dim)]'
         } disabled:opacity-40`}
       >
@@ -38,7 +41,7 @@ export function WalletConnector({ compact = false }: WalletConnectorProps) {
         ) : isConnected ? (
           <>
             <span className="hidden sm:inline">{label}</span>
-            <span className="sm:hidden">{truncated ? `${address!.slice(0, 4)}…` : '✓'}</span>
+            <span className="sm:hidden">{address ? `${address.slice(0, 4)}…` : '✓'}</span>
           </>
         ) : (
           <>
@@ -57,9 +60,11 @@ export function WalletConnector({ compact = false }: WalletConnectorProps) {
       whileTap={{ scale: 0.98 }}
       onClick={() => (isConnected ? disconnect() : connect())}
       disabled={isConnecting}
+      aria-label={action}
+      title={action}
       className={`font-mono text-sm uppercase tracking-wider px-8 py-4 font-bold transition-colors ${
         isConnected
-          ? 'neobrutalist-accent bg-black text-[var(--accent)]'
+          ? 'neobrutalist-accent bg-black text-[var(--accent-text)]'
           : 'neobrutalist bg-[var(--accent)] text-black hover:bg-[var(--accent-dim)]'
       } disabled:opacity-40`}
     >

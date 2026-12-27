@@ -15,8 +15,8 @@
 
   /* --- Text --- */
   --text: oklch(98% 0 0);
-  --text-muted: oklch(62% 0.01 260);
-  --text-faint: oklch(42% 0.01 260);
+  --text-muted: oklch(68% 0.01 260);
+  --text-faint: oklch(60% 0.01 260);
 
   /* --- Lines --- */
   --border: oklch(28% 0.008 260);
@@ -30,7 +30,7 @@
   --bg-inset: oklch(94% 0.004 260);
   --text: oklch(10% 0 0);
   --text-muted: oklch(40% 0.01 260);
-  --text-faint: oklch(60% 0.01 260);
+  --text-faint: oklch(47% 0.01 260);
   --border: oklch(78% 0.008 260);
   --border-strong: oklch(68% 0.01 260);
 }
@@ -44,6 +44,13 @@
   --cyan: #22d3ee;
   --amber: #ffb020;
   --danger: #ff3355;
+
+  /* --- The same hues as text: at least 4.5:1 on every surface of the theme --- */
+  --accent-text: var(--accent);
+  --violet-text: #a78bfa;
+  --cyan-text: var(--cyan);
+  --amber-text: var(--amber);
+  --danger-text: #ff5c77;
 
   /* --- Accent glows (rgba for shadows) --- */
   --accent-rgb: 0 255 136;
@@ -71,6 +78,20 @@
   /* --- Motion --- */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-snap: cubic-bezier(0.5, 1.5, 0.5, 1);
+}
+
+.light {
+  --accent-text: #00613a;
+  --violet-text: #5b2fc9;
+  --cyan-text: #0b5e73;
+  --amber-text: #7a4b00;
+  --danger-text: #b0002a;
+}
+
+/* Black surfaces stay black in light mode, so they keep the bright accent. */
+.light .bg-black {
+  --accent-text: var(--accent);
+  --danger-text: #ff5c77;
 }
 
 @theme inline {
@@ -266,7 +287,7 @@ body {
   color: transparent;
 }
 .text-stroke-accent {
-  -webkit-text-stroke: 1.5px var(--accent);
+  -webkit-text-stroke: 1.5px var(--accent-text);
   color: transparent;
 }
 

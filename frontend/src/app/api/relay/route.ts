@@ -1,37 +1,32 @@
 import { NextResponse } from 'next/server';
 import {
   rpc,
-  TransactionBuilder,
+  BASE_FEE,
   Keypair,
   Networks,
-  Address,
-  xdr,
-  scValToNative,
+  Operation,
+  TransactionBuilder,
+  type Transaction,
 } from '@stellar/stellar-sdk';
 import { CONTRACT_IDS } from '@/lib/contract-ids';
-import { callerSigned } from '@/lib/relay-auth';
+import { readSponsoredCall, type SponsoredCall } from '@/lib/relay-call';
 import { release, reserve, usageSnapshot } from '@/lib/relay-guard';
 import { clientIp, createRateLimiter, originAllowed, readBody } from '@/lib/request-guard';
 
 /**
  * Fee-sponsorship relayer.
  *
- * The relayer is the **sponsor**: it is the source account (and therefore the
- * fee payer) of the Soroban transaction. The user never needs XLM or even a
- * funded account — they only sign their own Soroban authorization entry on the
- * client (see `lib/gasless.ts`). This endpoint co-signs the transaction envelope
- * with the sponsor key and submits it.
+ * The relayer is the **sponsor**: the source account, and so the fee payer, of the
+ * Soroban transaction. The user needs no XLM or funded account; they only sign an
+ * authorization entry for one contract call (see `lib/gasless.ts`).
  *
- * Security: the sponsor secret lives only on the server (`SPONSOR_SECRET`). Every
- * inbound transaction is validated before signing — it must be sourced by the
- * sponsor, contain exactly one `invokeHostFunction` operation that calls one of
- * our known contracts via a `*_sponsored` method, name the sponsor as its first
- * argument, and carry the user's own signature over that exact call. A simulation
- * then rejects replayed or expired signatures. This bounds what the sponsor will
- * ever pay for.
+ * The browser sends that call and signature, never a transaction. This route
+ * checks them (`lib/relay-call.ts`), then builds, simulates, signs and submits its
+ * own transaction. The sponsor secret lives only on the server (`SPONSOR_SECRET`).
  */
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 const RPC_URL = process.env.NEXT_PUBLIC_SOROBAN_RPC ?? 'https://soroban-testnet.stellar.org';
 const NETWORK_PASSPHRASE = Networks.TESTNET;
@@ -40,15 +35,19 @@ const NETWORK_PASSPHRASE = Networks.TESTNET;
 const SPONSORED_METHODS = new Map<string, readonly string[]>([
   [CONTRACT_IDS.userRegistry, ['register_user_sponsored']],
   [CONTRACT_IDS.socialGraph, ['ensure_conversation_sponsored']],
-  [
-    CONTRACT_IDS.messages,
-    ['send_message_sponsored', 'mark_as_read_sponsored', 'mark_all_read_sponsored'],
-  ],
+  [CONTRACT_IDS.messages, ['send_message_sponsored']],
 ]);
 
 // Per-address caps alone can be bypassed with throwaway keypairs, so cap by IP too.
 const withinLimit = createRateLimiter(30, 60_000);
-const MAX_BODY_BYTES = 64_000;
+const MAX_BODY_BYTES = 16_000;
+
+/** Offered on top of the resource fee so the transaction is included promptly. */
+const INCLUSION_FEE = Number(BASE_FEE) * 100;
+
+/** How long to keep trying while another sponsored transaction is in the way. */
+const RETRY_FOR_MS = 25_000;
+const RETRY_EVERY_MS = 1_500;
 
 function sponsorKeypair(): Keypair | null {
   const secret = process.env.SPONSOR_SECRET;
@@ -60,7 +59,9 @@ function sponsorKeypair(): Keypair | null {
   }
 }
 
-/** Returns the sponsor public key + current usage so the client can build a sponsor-sourced tx. */
+const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
+
+/** Returns the sponsor public key + current usage so the client can build the call. */
 export async function GET() {
   const kp = sponsorKeypair();
   if (!kp) {
@@ -73,210 +74,111 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const kp = sponsorKeypair();
-  if (!kp) {
-    return NextResponse.json(
-      { error: 'Relayer not configured (SPONSOR_SECRET unset)' },
-      { status: 503 },
-    );
-  }
-
   // RELAY_ALLOWED_ORIGINS restricts callers further; unset means same-origin only.
   if (!originAllowed(req, process.env.RELAY_ALLOWED_ORIGINS)) {
-    return NextResponse.json({ error: 'Origin not allowed' }, { status: 403 });
+    return fail('Origin not allowed', 403);
   }
-  if (!withinLimit(clientIp(req))) {
-    return NextResponse.json({ error: 'Too many requests. Wait a minute.' }, { status: 429 });
-  }
+  const kp = sponsorKeypair();
+  if (!kp) return fail('Relayer not configured (SPONSOR_SECRET unset)', 503);
+  if (!withinLimit(clientIp(req))) return fail('Too many requests. Wait a minute.', 429);
 
-  let body: { xdr?: string };
+  let body: unknown;
   try {
     const bytes = await readBody(req, MAX_BODY_BYTES);
-    if (!bytes) return NextResponse.json({ error: 'Request too large' }, { status: 413 });
+    if (!bytes) return fail('Request too large', 413);
     body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-  }
-  if (!body?.xdr || typeof body.xdr !== 'string') {
-    return NextResponse.json({ error: 'Missing transaction xdr' }, { status: 400 });
+    return fail('Invalid JSON body', 400);
   }
 
-  // Parse + validate the user-authorized transaction.
-  let tx;
-  try {
-    tx = TransactionBuilder.fromXDR(body.xdr, NETWORK_PASSPHRASE);
-  } catch {
-    return NextResponse.json({ error: 'Malformed transaction xdr' }, { status: 400 });
-  }
-  if ('innerTransaction' in tx) {
-    return NextResponse.json({ error: 'Fee-bump envelopes are not accepted' }, { status: 400 });
-  }
-
-  const validation = validateSponsoredTx(tx, kp.publicKey());
-  if (!validation.ok || !validation.caller || !validation.method) {
-    return NextResponse.json({ error: validation.reason ?? 'Invalid transaction' }, { status: 400 });
-  }
-
-  // Signed entries are public once on-chain, so an old one can be copied into a
-  // new transaction. Simulating with the signatures attached makes the network
-  // check the nonce and expiry, so nothing is spent on a call bound to fail.
-  const server = new rpc.Server(RPC_URL, { allowHttp: RPC_URL.startsWith('http://') });
-  try {
-    const sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim)) {
-      return NextResponse.json({ error: 'The network would reject this call' }, { status: 400 });
-    }
-  } catch (e) {
-    console.error('[relay] simulation failed:', (e as Error).message);
-    return NextResponse.json({ error: 'Network unavailable. Try again.' }, { status: 502 });
-  }
-
-  // Abuse protection: per-address rate limits, per-tx fee cap, daily spend cap.
-  // Check and count are one synchronous step, so concurrent requests can't all
-  // pass the same check.
-  const spend = {
-    caller: validation.caller,
-    method: validation.method,
-    feeStroops: Number((tx as unknown as { fee: string }).fee),
-  };
-  const guard = reserve(spend);
-  if (!guard.ok) {
-    return NextResponse.json({ error: guard.reason }, { status: guard.status ?? 429 });
-  }
-
-  // Co-sign with the sponsor (source account) and submit.
-  try {
-    tx.sign(kp);
-  } catch {
-    release(spend);
-    return NextResponse.json({ error: 'Sponsor signing failed' }, { status: 500 });
-  }
-
-  let send;
-  try {
-    send = await server.sendTransaction(tx);
-  } catch (e) {
-    // The network may still have received it, so keep the reservation.
-    console.error('[relay] submission failed:', (e as Error).message);
-    return NextResponse.json({ error: 'Submission failed' }, { status: 502 });
-  }
-
-  if (send.status === 'ERROR' || send.status === 'TRY_AGAIN_LATER') {
-    // Rejected before inclusion → no fee charged, so give the budget back.
-    release(spend);
-    return NextResponse.json(
-      { error: 'Transaction rejected by network', detail: send.errorResult?.toXDR('base64') },
-      { status: 502 },
-    );
-  }
-
-  // Already submitted earlier, and counted then. Resending it costs nothing.
-  if (send.status === 'DUPLICATE') release(spend);
-
-  // Accepted for inclusion: billed to the sponsor even if the Soroban call fails,
-  // so the reservation stands.
-  // Acknowledging acceptance immediately keeps the wallet UI responsive.
-  // The browser watches this hash in the background and refreshes its
-  // data once the transaction reaches a final status.
-  return NextResponse.json({ hash: send.hash, status: send.status, sponsor: kp.publicKey() }, {
-    status: 200,
+  const call = readSponsoredCall(body, {
+    sponsor: kp.publicKey(),
+    networkPassphrase: NETWORK_PASSPHRASE,
+    methods: SPONSORED_METHODS,
   });
+  if (!call.ok) return fail(call.reason, 400);
+
+  const deadline = Date.now() + RETRY_FOR_MS;
+  const result = await oneAtATime(() => submit(kp, call, deadline));
+  return 'hash' in result
+    ? NextResponse.json({ hash: result.hash })
+    : fail(result.error, result.status);
 }
 
-interface Validation {
-  ok: boolean;
-  reason?: string;
-  /** Decoded caller (the sponsored user) — present when ok. */
-  caller?: string;
-  /** Decoded contract method name — present when ok. */
-  method?: string;
-}
+type Submission = { hash: string } | { error: string; status: number };
 
 /**
- * Enforces that the transaction is exactly what a relayer should ever pay for:
- * sourced by the sponsor, a single invoke-contract op against a known contract,
- * a `*_sponsored` method, with the sponsor as the first argument.
+ * All sponsored transactions share one source account, and the network queues only
+ * one transaction per account per ledger. Submissions are therefore serialised
+ * here, and retried when another server instance got in first.
  */
-function validateSponsoredTx(tx: ReturnType<typeof TransactionBuilder.fromXDR>, sponsor: string): Validation {
-  // Narrow away the fee-bump case (already handled by caller).
-  const inner = tx as unknown as {
-    source: string;
-    operations: {
-      type: string;
-      func?: xdr.HostFunction;
-      auth?: xdr.SorobanAuthorizationEntry[];
-    }[];
-  };
+async function submit(
+  kp: Keypair,
+  call: Extract<SponsoredCall, { ok: true }>,
+  deadline: number,
+): Promise<Submission> {
+  const server = new rpc.Server(RPC_URL, { allowHttp: RPC_URL.startsWith('http://') });
 
-  if (inner.source !== sponsor) {
-    return { ok: false, reason: 'Transaction is not sourced by the sponsor' };
-  }
-  if (!Array.isArray(inner.operations) || inner.operations.length !== 1) {
-    return { ok: false, reason: 'Exactly one operation is required' };
-  }
-
-  const op = inner.operations[0];
-  if (op.type !== 'invokeHostFunction' || !op.func) {
-    return { ok: false, reason: 'Operation must be invokeHostFunction' };
-  }
-
-  let invoke: xdr.InvokeContractArgs;
-  try {
-    if (op.func.switch() !== xdr.HostFunctionType.hostFunctionTypeInvokeContract()) {
-      return { ok: false, reason: 'Host function must invoke a contract' };
+  for (;;) {
+    // 503 tells the client that nothing was sent, so it may pay for the call itself.
+    if (Date.now() > deadline) return { error: 'The relayer is busy. Try again.', status: 503 };
+    let tx: Transaction;
+    try {
+      const draft = new TransactionBuilder(await server.getAccount(kp.publicKey()), {
+        fee: String(INCLUSION_FEE),
+        networkPassphrase: NETWORK_PASSPHRASE,
+      })
+        .addOperation(Operation.invokeHostFunction({ func: call.func, auth: call.auth }))
+        .setTimeout(60)
+        .build();
+      // With signatures attached, simulation also checks the nonce and expiry. That
+      // stops signed calls copied from the public ledger from being replayed.
+      const sim = await server.simulateTransaction(draft);
+      if (rpc.Api.isSimulationError(sim)) {
+        return { error: 'The network would reject this call', status: 400 };
+      }
+      tx = rpc.assembleTransaction(draft, sim).build();
+    } catch (e) {
+      console.error('[relay] preparing failed:', (e as Error).message);
+      return { error: 'Network unavailable. Try again.', status: 502 };
     }
-    invoke = op.func.invokeContract();
-  } catch {
-    return { ok: false, reason: 'Unable to decode invoke-contract args' };
-  }
 
-  let contractId: string;
-  try {
-    contractId = Address.fromScAddress(invoke.contractAddress()).toString();
-  } catch {
-    return { ok: false, reason: 'Unable to decode contract address' };
-  }
-  const methods = SPONSORED_METHODS.get(contractId);
-  if (!methods) {
-    return { ok: false, reason: `Contract ${contractId} is not sponsored` };
-  }
+    // Check and count are one synchronous step, so concurrent requests can't all
+    // pass the same check. The fee is the server's own figure.
+    const spend = { caller: call.caller, method: call.method, feeStroops: Number(tx.fee) };
+    const guard = reserve(spend);
+    if (!guard.ok) return { error: guard.reason ?? 'Limit reached', status: guard.status ?? 429 };
 
-  const fnName = invoke.functionName().toString();
-  if (!methods.includes(fnName)) {
-    return { ok: false, reason: `Method ${fnName} is not a sponsored entry point` };
-  }
-
-  // First contract argument must be the sponsor address (matches the contract's
-  // `sponsor.require_auth()` accounting). The second argument is the sponsored
-  // user (caller/sender), used for per-address rate limiting.
-  const args = invoke.args();
-  if (args.length < 2) {
-    return { ok: false, reason: 'Sponsored call is missing the sponsor/caller arguments' };
-  }
-  try {
-    const firstArg = scValToNative(args[0]) as string;
-    if (firstArg !== sponsor) {
-      return { ok: false, reason: 'First argument must be the sponsor address' };
+    tx.sign(kp);
+    let sent: rpc.Api.SendTransactionResponse;
+    try {
+      sent = await server.sendTransaction(tx);
+    } catch (e) {
+      // The network may still have received it, so keep the reservation.
+      console.error('[relay] submission failed:', (e as Error).message);
+      return { error: 'Submission failed', status: 502 };
     }
-  } catch {
-    return { ok: false, reason: 'Unable to decode sponsor argument' };
-  }
+    if (sent.status === 'PENDING') return { hash: sent.hash };
 
-  let caller: string;
-  try {
-    caller = scValToNative(args[1]) as string;
-    if (typeof caller !== 'string' || !caller.startsWith('G')) {
-      return { ok: false, reason: 'Unable to decode caller address' };
+    // DUPLICATE was counted the first time; the others were never charged.
+    release(spend);
+    if (sent.status === 'DUPLICATE') return { hash: sent.hash };
+
+    const busy =
+      sent.status === 'TRY_AGAIN_LATER' ||
+      sent.errorResult?.result().switch().name === 'txBadSeq';
+    if (!busy) {
+      console.error('[relay] rejected:', sent.status, sent.errorResult?.toXDR('base64') ?? '');
+      return { error: 'Transaction rejected by network', status: 502 };
     }
-  } catch {
-    return { ok: false, reason: 'Unable to decode caller address' };
+    await new Promise((resolve) => setTimeout(resolve, RETRY_EVERY_MS));
   }
+}
 
-  // Without this, anyone could spend another user's daily allowance, or make the
-  // sponsor pay for calls that are certain to fail.
-  if (!callerSigned(op.auth ?? [], invoke, caller, NETWORK_PASSPHRASE)) {
-    return { ok: false, reason: 'The caller has not signed this call' };
-  }
+let queue: Promise<unknown> = Promise.resolve();
 
-  return { ok: true, caller, method: fnName };
+function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task);
+  queue = run.catch(() => {});
+  return run;
 }

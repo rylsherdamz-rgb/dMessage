@@ -23,8 +23,8 @@ export function SiteHeader({ current }: { current?: string }) {
             key={l.href}
             href={l.href}
             aria-current={current === l.href ? 'page' : undefined}
-            className={`font-mono text-[11px] uppercase tracking-[0.12em] transition-colors hover:text-[var(--accent)] sm:text-xs sm:tracking-[0.2em] ${
-              current === l.href ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+            className={`font-mono text-[11px] uppercase tracking-[0.12em] transition-colors hover:text-[var(--accent-text)] sm:text-xs sm:tracking-[0.2em] ${
+              current === l.href ? 'text-[var(--accent-text)]' : 'text-[var(--text-muted)]'
             }`}
           >
             {l.label}

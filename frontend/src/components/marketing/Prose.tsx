@@ -35,7 +35,7 @@ export function Section({ title, children }: { title: string; children: ReactNod
   return (
     <section className="mt-12">
       <h2 className="font-mono text-lg font-black tracking-tight">{title}</h2>
-      <div className="mt-4 flex flex-col gap-4 font-mono text-sm leading-relaxed text-[var(--text-muted)] [&_a]:text-[var(--accent)] [&_a]:underline [&_li]:mt-2 [&_strong]:text-[var(--text)] [&_ul]:list-disc [&_ul]:pl-5">
+      <div className="mt-4 flex flex-col gap-4 font-mono text-sm leading-relaxed text-[var(--text-muted)] [&_a]:text-[var(--accent-text)] [&_a]:underline [&_li]:mt-2 [&_strong]:text-[var(--text)] [&_ul]:list-disc [&_ul]:pl-5">
         {children}
       </div>
     </section>

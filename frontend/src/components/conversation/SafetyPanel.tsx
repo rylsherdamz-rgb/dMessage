@@ -26,7 +26,7 @@ export function SafetyPanel({
         <>
           <p
             data-testid="safety-number"
-            className="mt-3 max-w-sm font-mono text-sm leading-relaxed tracking-wider text-[var(--accent)]"
+            className="mt-3 max-w-sm font-mono text-sm leading-relaxed tracking-wider text-[var(--accent-text)]"
           >
             {number}
           </p>

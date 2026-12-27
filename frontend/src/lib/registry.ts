@@ -2,7 +2,7 @@
 
 import { CONTRACT_IDS } from './stellar';
 import { arg, readContract } from './soroban';
-import { toB64, fromB64 } from './crypto';
+import { toB64, fromB64, isUsableKey } from './crypto';
 import { writeMaybeSponsored, type AuthEntrySigner } from './gasless';
 import { adoptLegacyKey, createAndStoreKeyPair, getKeyring } from './keystore';
 
@@ -11,6 +11,8 @@ export interface UserProfile {
   /** base64 SPKI. */
   encryptionPubkey: string;
   metadataIpfs: Uint8Array;
+  /** base64 SPKI of the key before the last rotation, as published by its owner. */
+  previousPubkey: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -32,13 +34,26 @@ export async function readProfile(address: string): Promise<UserProfile | null> 
     address,
   );
   if (!raw) return null;
+  const metadataIpfs = new Uint8Array(raw.metadata_ipfs);
+  const previous = toB64(metadataIpfs);
   return {
     username: raw.username,
     encryptionPubkey: toB64(new Uint8Array(raw.encryption_pubkey)),
-    metadataIpfs: new Uint8Array(raw.metadata_ipfs),
+    metadataIpfs,
+    previousPubkey: (await isUsableKey(previous)) ? previous : null,
     createdAt: Number(raw.created_at),
     updatedAt: Number(raw.updated_at),
   };
+}
+
+/**
+ * Name to show for an address. Usernames that break today's rules are not shown:
+ * the contract accepts any text, including look-alikes of somebody else's name.
+ */
+export function displayName(address: string, profile?: Pick<UserProfile, 'username'> | null) {
+  return profile && validateUsername(profile.username).ok
+    ? `@${profile.username}`
+    : `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 export interface UsernameValidation {
@@ -100,6 +115,13 @@ export async function registerUser(
       : ((rotateKey ? undefined : getKeyring(address)[0]) ?? (await createAndStoreKeyPair(address)))
           .pub;
 
+  // Contacts who were away during a rotation need the old public key to open what
+  // was sent before it. The contract has one spare field of up to 128 bytes.
+  const metadata =
+    current && pub !== current.encryptionPubkey
+      ? fromB64(current.encryptionPubkey)
+      : (current?.metadataIpfs ?? new Uint8Array());
+
   return writeMaybeSponsored(
     CONTRACT_IDS.userRegistry,
     'register_user',
@@ -107,7 +129,7 @@ export async function registerUser(
       arg.address(address),
       arg.string(username),
       arg.bytes(fromB64(pub)),
-      arg.bytes(current?.metadataIpfs ?? new Uint8Array()),
+      arg.bytes(metadata.length <= 128 ? metadata : new Uint8Array()),
     ],
     address,
     signTransaction,

@@ -1,66 +1,38 @@
 #!/usr/bin/env bash
+# Deploys the current (gasless) contracts to testnet as NEW contracts. Existing
+# usernames and messages do not move over. The app keeps using the old ones until
+# deployment.json is updated with the ids printed at the end.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$SCRIPT_DIR/.."
-
-RPC="${SOROBAN_RPC:-https://soroban-rpc.testnet.stellar.gateway.fm}"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RPC="${SOROBAN_RPC:-https://soroban-testnet.stellar.org}"
 PASSPHRASE="${SOROBAN_PASSPHRASE:-Test SDF Network ; September 2015}"
-SECRET="${SOROBAN_SECRET_KEY:-dmessage-deployer}"
+# A key alias from `stellar keys`. Avoid passing a secret key: other programs on
+# this machine can read command-line arguments.
+SOURCE="${SOROBAN_SECRET_KEY:-dmessage-deployer}"
 
-CONTRACTS=("user_registry" "social_graph" "messages")
+CONTRACTS=(user_registry social_graph messages)
+WASM_DIR="$REPO_DIR/contracts/gasless/target/wasm32v1-none/release"
 
-echo "=== dMessage Contract Deployment ==="
-echo "Network: $RPC"
-echo ""
+cargo build --release --target wasm32v1-none \
+  --manifest-path "$REPO_DIR/contracts/gasless/Cargo.toml"
 
-declare -A DEPLOYED
-
-for contract in "${CONTRACTS[@]}"; do
-  WASM_SRC="$REPO_DIR/contracts/target/wasm32v1-none/release/$contract.wasm"
-
-  if [ ! -f "$WASM_SRC" ]; then
-    echo "Building $contract..."
-    (cd "$REPO_DIR/contracts/$contract" && stellar contract build)
-  fi
-
-  # Deployer needs a copy at the old path for `stellar contract deploy` to find
-  mkdir -p "$REPO_DIR/contracts/$contract/target/wasm32-unknown-unknown/release"
-  cp "$WASM_SRC" "$REPO_DIR/contracts/$contract/target/wasm32-unknown-unknown/release/$contract.wasm"
-
-  WASM_HASH=$(sha256sum "$WASM_SRC" | cut -d' ' -f1)
-  echo "Deploying $contract (WASM SHA256: $WASM_HASH)..."
-  echo "  If this times out, try a different RPC:"
-  echo "    SOROBAN_RPC=https://rpc.ankr.com/stellar_testnet_soroban $0"
-  echo ""
-
-  RESULT=$(stellar contract deploy \
-    --wasm "$WASM_SRC" \
-    --source "$SECRET" \
+echo "Deploying to $RPC"
+declare -A IDS HASHES
+for name in "${CONTRACTS[@]}"; do
+  wasm="$WASM_DIR/${name}_gasless.wasm"
+  HASHES[$name]="$(sha256sum "$wasm" | cut -d' ' -f1)"
+  # Progress goes to stderr; stdout is only the new contract id.
+  IDS[$name]="$(stellar contract deploy \
+    --wasm "$wasm" \
+    --source "$SOURCE" \
     --rpc-url "$RPC" \
-    --network-passphrase "$PASSPHRASE" 2>&1) || {
-    echo "  ✗ deploy failed for $contract"
-    echo "  Error: $RESULT"
-    exit 1
-  }
-
-  CONTRACT_ID=$(echo "$RESULT" | grep -E '^[A-Z][A-Z0-9]{55}$' | head -1)
-  DEPLOYED[$contract]=$CONTRACT_ID
-  echo "  → $contract: $CONTRACT_ID"
-  echo ""
+    --network-passphrase "$PASSPHRASE")"
+  echo "  $name -> ${IDS[$name]}"
 done
 
-echo "============================================"
-echo "  DEPLOYMENT COMPLETE"
-echo "============================================"
-echo ""
-echo "Add to your frontend/.env.local:"
-for contract in "${CONTRACTS[@]}"; do
-  key="NEXT_PUBLIC_CONTRACT_$(echo "$contract" | tr '[:lower:]' '[:upper:]')"
-  echo "$key=${DEPLOYED[$contract]}"
-done
-echo ""
-echo "Explorer links:"
-for contract in "${CONTRACTS[@]}"; do
-  echo "https://stellar.expert/explorer/testnet/contract/${DEPLOYED[$contract]}"
+echo
+echo "Update \"contracts\" in deployment.json:"
+for name in "${CONTRACTS[@]}"; do
+  echo "  $name: id ${IDS[$name]}, wasm_sha256 ${HASHES[$name]}"
 done

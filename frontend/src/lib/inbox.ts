@@ -5,6 +5,8 @@ import { CONTRACT_IDS } from './stellar';
 import { arg, readContract } from './soroban';
 
 export interface InboxMessage {
+  /** Position in the inbox. */
+  index: number;
   sender: string;
   content: Uint8Array;
   timestamp: number;
@@ -28,11 +30,32 @@ export interface Inbox {
   hasOlder: boolean;
 }
 
+async function readPage(owner: string, source: string, page: number): Promise<InboxMessage[]> {
+  const raw = await readContract<RawInboxMessage[]>(
+    CONTRACT_IDS.messages,
+    'get_messages',
+    [arg.address(owner), arg.u32(page), arg.u32(PAGE_SIZE)],
+    source,
+  );
+  return (raw ?? []).map((m, i) => ({
+    index: page * PAGE_SIZE + i,
+    sender: m.sender,
+    content: new Uint8Array(m.content),
+    timestamp: Number(m.timestamp),
+    read: m.read,
+  }));
+}
+
 /**
  * Reads the newest messages of an inbox. The contract pages oldest-first, so
  * reading page 0 only would hide everything after the first page forever.
  */
-async function readInbox(owner: string, source: string, maxPages: number): Promise<Inbox> {
+async function readInbox(
+  client: QueryClient,
+  owner: string,
+  source: string,
+  maxPages: number,
+): Promise<Inbox> {
   const total =
     (await readContract<number>(
       CONTRACT_IDS.messages,
@@ -46,23 +69,16 @@ async function readInbox(owner: string, source: string, maxPages: number): Promi
   const first = Math.max(0, last - maxPages + 1);
   const pages = await Promise.all(
     Array.from({ length: last - first + 1 }, (_, i) =>
-      readContract<RawInboxMessage[]>(
-        CONTRACT_IDS.messages,
-        'get_messages',
-        [arg.address(owner), arg.u32(first + i), arg.u32(PAGE_SIZE)],
-        source,
-      ),
+      client.fetchQuery({
+        // Fullness is part of the key: a page read while it was filling is not complete.
+        queryKey: ['inbox-page', CONTRACT_IDS.messages, owner, first + i, first + i < last],
+        queryFn: () => readPage(owner, source, first + i),
+        // Messages are only ever appended, so a full page never changes.
+        staleTime: first + i < last ? Infinity : 0,
+      }),
     ),
   );
-  const messages = pages.flatMap((page) =>
-    (page ?? []).map((m) => ({
-      sender: m.sender,
-      content: new Uint8Array(m.content),
-      timestamp: Number(m.timestamp),
-      read: m.read,
-    })),
-  );
-  return { messages, hasOlder: first > 0 };
+  return { messages: pages.flat(), hasOlder: first > 0 };
 }
 
 /** Shared, briefly cached inbox read so the thread, badges and title don't each poll. */
@@ -74,7 +90,7 @@ export function fetchInbox(
 ) {
   return client.fetchQuery({
     queryKey: ['inbox', CONTRACT_IDS.messages, owner, maxPages],
-    queryFn: () => readInbox(owner, source, maxPages),
+    queryFn: () => readInbox(client, owner, source, maxPages),
     staleTime: 4_000,
   });
 }

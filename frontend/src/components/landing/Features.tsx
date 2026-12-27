@@ -25,42 +25,42 @@ const FEATURES: Feature[] = [
     title: 'End-to-End Encrypted',
     body: 'ECDH P-256 key exchange with AES-256-GCM. Messages are encrypted in your browser, and only you and the recipient hold the keys.',
     Icon: Lock,
-    accent: 'var(--accent)',
+    accent: 'var(--accent-text)',
   },
   {
     no: '02',
     title: 'Wallet Identity',
     body: 'No emails, no passwords. Your Stellar wallet is your identity. Connect Freighter, xBull, LOBSTR or Hana.',
     Icon: Wallet,
-    accent: 'var(--cyan)',
+    accent: 'var(--cyan-text)',
   },
   {
     no: '03',
     title: 'No Message Database',
     body: 'Encrypted messages live on the Stellar blockchain. Larger ones and attachments go to IPFS, encrypted. There is no company database of your chats to breach.',
     Icon: Globe,
-    accent: 'var(--violet)',
+    accent: 'var(--violet-text)',
   },
   {
     no: '04',
     title: 'Safety Numbers',
-    body: 'Compare a short number with your contact to confirm nobody swapped your keys. If a key changes later, sending pauses until you approve it.',
+    body: 'Compare a 60-digit number with your contact to confirm nobody swapped your keys. If a key changes later, sending pauses until you approve it.',
     Icon: Link2,
-    accent: 'var(--amber)',
+    accent: 'var(--amber-text)',
   },
   {
     no: '05',
     title: 'Sponsored Fees',
-    body: 'A relayer can pay the network fee for you, so a new wallet can start chatting without holding any XLM. You only sign.',
+    body: 'A relayer can pay the network fee for you, so a new Freighter or Hana wallet can start chatting without any XLM. You only sign.',
     Icon: Zap,
-    accent: 'var(--accent)',
+    accent: 'var(--accent-text)',
   },
   {
     no: '06',
     title: 'Fully Open Source',
-    body: 'Auditable contracts and frontend, end to end. Verify the cryptography yourself — trust the code, not a company.',
+    body: 'The contracts, the website and the encryption code are all public. Read them, run them yourself, or tell us what we got wrong.',
     Icon: Code2,
-    accent: 'var(--cyan)',
+    accent: 'var(--cyan-text)',
   },
 ];
 
@@ -69,7 +69,7 @@ export function Features() {
     <section id="features" className="relative mx-auto w-full max-w-6xl px-6 py-28">
       <Reveal>
         <div className="flex items-center gap-3">
-          <span className="status-dot bg-[var(--accent)] text-[var(--accent)]" />
+          <span className="status-dot bg-[var(--accent)] text-[var(--accent-text)]" />
           <span className="font-mono text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">
             Why dMessage
           </span>
@@ -99,7 +99,7 @@ export function Features() {
                   {f.no}
                 </span>
               </div>
-              <h3 className="mt-6 font-mono text-base font-black tracking-tight text-white">
+              <h3 className="mt-6 font-mono text-base font-black tracking-tight text-[var(--text)]">
                 {f.title}
               </h3>
               <p className="mt-3 font-mono text-xs leading-relaxed text-[var(--text-muted)]">
