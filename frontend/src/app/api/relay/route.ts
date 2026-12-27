@@ -9,7 +9,8 @@ import {
   scValToNative,
 } from '@stellar/stellar-sdk';
 import { CONTRACT_IDS } from '@/lib/contract-ids';
-import { precheck, recordSpend, usageSnapshot } from '@/lib/relay-guard';
+import { release, reserve, usageSnapshot } from '@/lib/relay-guard';
+import { clientIp, createRateLimiter, originAllowed, readBody } from '@/lib/request-guard';
 
 /**
  * Fee-sponsorship relayer.
@@ -32,9 +33,19 @@ export const runtime = 'nodejs';
 const RPC_URL = process.env.NEXT_PUBLIC_SOROBAN_RPC ?? 'https://soroban-testnet.stellar.org';
 const NETWORK_PASSPHRASE = Networks.TESTNET;
 
-const ALLOWED_CONTRACTS = new Set<string>(
-  [CONTRACT_IDS.userRegistry, CONTRACT_IDS.socialGraph, CONTRACT_IDS.messages].filter(Boolean),
-);
+/** The only calls the sponsor will ever pay for, per contract. */
+const SPONSORED_METHODS = new Map<string, readonly string[]>([
+  [CONTRACT_IDS.userRegistry, ['register_user_sponsored']],
+  [CONTRACT_IDS.socialGraph, ['ensure_conversation_sponsored']],
+  [
+    CONTRACT_IDS.messages,
+    ['send_message_sponsored', 'mark_as_read_sponsored', 'mark_all_read_sponsored'],
+  ],
+]);
+
+// Per-address caps alone can be bypassed with throwaway keypairs, so cap by IP too.
+const withinLimit = createRateLimiter(30, 60_000);
+const MAX_BODY_BYTES = 64_000;
 
 function sponsorKeypair(): Keypair | null {
   const secret = process.env.SPONSOR_SECRET;
@@ -44,26 +55,6 @@ function sponsorKeypair(): Keypair | null {
   } catch {
     return null;
   }
-}
-
-/**
- * Optional Origin allowlist. Set `RELAY_ALLOWED_ORIGINS` to a comma-separated
- * list (e.g. "https://dmessage.app,https://www.dmessage.app") to reject requests
- * from other origins. If unset, all origins are allowed (convenient for local
- * dev). This is defense-in-depth against drive-by abuse from other sites; the
- * per-address rate limits and spend cap are the primary protection.
- */
-function originAllowed(req: Request): boolean {
-  const raw = process.env.RELAY_ALLOWED_ORIGINS;
-  if (!raw) return true;
-  const allowed = raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (allowed.length === 0) return true;
-  const origin = req.headers.get('origin');
-  if (!origin) return false; // allowlist configured -> require a known Origin
-  return allowed.includes(origin);
 }
 
 /** Returns the sponsor public key + current usage so the client can build a sponsor-sourced tx. */
@@ -87,17 +78,23 @@ export async function POST(req: Request) {
     );
   }
 
-  if (!originAllowed(req)) {
+  // RELAY_ALLOWED_ORIGINS restricts callers further; unset means same-origin only.
+  if (!originAllowed(req, process.env.RELAY_ALLOWED_ORIGINS)) {
     return NextResponse.json({ error: 'Origin not allowed' }, { status: 403 });
+  }
+  if (!withinLimit(clientIp(req))) {
+    return NextResponse.json({ error: 'Too many requests. Wait a minute.' }, { status: 429 });
   }
 
   let body: { xdr?: string };
   try {
-    body = await req.json();
+    const bytes = await readBody(req, MAX_BODY_BYTES);
+    if (!bytes) return NextResponse.json({ error: 'Request too large' }, { status: 413 });
+    body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
-  if (!body.xdr || typeof body.xdr !== 'string') {
+  if (!body?.xdr || typeof body.xdr !== 'string') {
     return NextResponse.json({ error: 'Missing transaction xdr' }, { status: 400 });
   }
 
@@ -118,12 +115,13 @@ export async function POST(req: Request) {
   }
 
   // Abuse protection: per-address rate limits, per-tx fee cap, daily spend cap.
-  const feeStroops = Number((tx as unknown as { fee: string }).fee);
-  const guard = precheck({
+  // Reserved before any await so concurrent requests can't all pass one check.
+  const spend = {
     caller: validation.caller,
     method: validation.method,
-    feeStroops,
-  });
+    feeStroops: Number((tx as unknown as { fee: string }).fee),
+  };
+  const guard = reserve(spend);
   if (!guard.ok) {
     return NextResponse.json({ error: guard.reason }, { status: guard.status ?? 429 });
   }
@@ -132,6 +130,7 @@ export async function POST(req: Request) {
   try {
     tx.sign(kp);
   } catch {
+    release(spend);
     return NextResponse.json({ error: 'Sponsor signing failed' }, { status: 500 });
   }
 
@@ -141,27 +140,25 @@ export async function POST(req: Request) {
   try {
     send = await server.sendTransaction(tx);
   } catch (e) {
-    return NextResponse.json(
-      { error: 'Submission failed', detail: (e as Error).message },
-      { status: 502 },
-    );
+    // The network may still have received it, so keep the reservation.
+    console.error('[relay] submission failed:', (e as Error).message);
+    return NextResponse.json({ error: 'Submission failed' }, { status: 502 });
   }
 
-  if (send.status === 'ERROR') {
-    // Rejected before inclusion → no fee charged, so nothing to record.
+  if (send.status === 'ERROR' || send.status === 'TRY_AGAIN_LATER') {
+    // Rejected before inclusion → no fee charged, so give the budget back.
+    release(spend);
     return NextResponse.json(
       { error: 'Transaction rejected by network', detail: send.errorResult?.toXDR('base64') },
       { status: 502 },
     );
   }
 
-  // The transaction was accepted for inclusion. It is now billed to the sponsor
-  // even if the Soroban call ultimately fails, so record the spend + action now.
-  recordSpend({ caller: validation.caller, method: validation.method, feeStroops });
-
-// Acknowledging acceptance immediately keeps the wallet UI responsive.
-// The browser watches this hash in the background and refreshes its
-// data once the transaction reaches a final status.
+  // Accepted for inclusion: billed to the sponsor even if the Soroban call fails,
+  // so the reservation stands.
+  // Acknowledging acceptance immediately keeps the wallet UI responsive.
+  // The browser watches this hash in the background and refreshes its
+  // data once the transaction reaches a final status.
   return NextResponse.json({ hash: send.hash, status: send.status, sponsor: kp.publicKey() }, {
     status: 200,
   });
@@ -216,12 +213,13 @@ function validateSponsoredTx(tx: ReturnType<typeof TransactionBuilder.fromXDR>, 
   } catch {
     return { ok: false, reason: 'Unable to decode contract address' };
   }
-  if (!ALLOWED_CONTRACTS.has(contractId)) {
+  const methods = SPONSORED_METHODS.get(contractId);
+  if (!methods) {
     return { ok: false, reason: `Contract ${contractId} is not sponsored` };
   }
 
   const fnName = invoke.functionName().toString();
-  if (!fnName.endsWith('_sponsored')) {
+  if (!methods.includes(fnName)) {
     return { ok: false, reason: `Method ${fnName} is not a sponsored entry point` };
   }
 

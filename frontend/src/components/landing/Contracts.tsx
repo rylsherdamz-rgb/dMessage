@@ -14,7 +14,7 @@ const CONTRACTS: Contract[] = [
   {
     name: 'UserRegistry',
     role: 'Identity',
-    body: 'Stores user profiles: usernames, X25519 encryption public keys, and on-chain metadata.',
+    body: 'Stores user profiles: usernames, P-256 encryption public keys, and on-chain metadata.',
     methods: ['register_user()', 'get_user()'],
     accent: 'var(--accent)',
   },
@@ -28,7 +28,7 @@ const CONTRACTS: Contract[] = [
   {
     name: 'MessageContract',
     role: 'Messages',
-    body: 'Anchors ordered message hashes per conversation with cheap, paginated retrieval.',
+    body: 'Stores encrypted messages in a per-recipient inbox, in order, with paginated retrieval.',
     methods: ['send_message()', 'get_messages()'],
     accent: 'var(--violet)',
   },
@@ -44,7 +44,7 @@ export function Contracts() {
             On-chain
           </span>
         </div>
-        <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight">
+        <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight">
           Three contracts.
           <br />
           <span className="text-stroke-accent">Zero middlemen.</span>

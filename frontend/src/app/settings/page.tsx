@@ -19,11 +19,9 @@ import { QrCode } from '@/components/ui/QrCode';
 import { Spinner } from '@/components/ui/Spinner';
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { useProfile } from '@/hooks/useProfile';
-import {
-  hasLocalKey,
-  getStoredPublicKeyB64,
-  createAndStoreKeyPair,
-} from '@/lib/keystore';
+import { InviteButton } from '@/components/ui/InviteButton';
+import { KeyBackup } from '@/components/settings/KeyBackup';
+import { adoptLegacyKey, findKey, getKeyring } from '@/lib/keystore';
 import { CONTRACT_IDS } from '@/lib/stellar';
 import { registerUser, validateUsername } from '@/lib/registry';
 import { waitForSponsoredTransaction } from '@/lib/gasless';
@@ -38,8 +36,18 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [keyPresent, setKeyPresent] = useState(() => hasLocalKey());
-  const [pubKey, setPubKey] = useState<string | null>(() => getStoredPublicKeyB64());
+  // Bumped after the keyring changes so the values below are re-read.
+  const [, setKeyVersion] = useState(0);
+  const publishedKey = profile?.encryptionPubkey ?? null;
+  const keyCount = address ? getKeyring(address).length : 0;
+  const keyActive = !!address && !!publishedKey && !!findKey(address, publishedKey);
+
+  useEffect(() => {
+    if (!address || !publishedKey) return;
+    adoptLegacyKey(address, publishedKey);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- re-read localStorage
+    setKeyVersion((v) => v + 1);
+  }, [address, publishedKey]);
 
   useEffect(() => {
     // Seed the editable field from the on-chain profile once it loads.
@@ -54,19 +62,14 @@ export default function SettingsPage() {
     setTimeout(() => setCopied(false), 1500);
   };
 
-  const generateKeys = async () => {
-    const { publicKeyB64 } = await createAndStoreKeyPair();
-    setKeyPresent(true);
-    setPubKey(publicKeyB64);
-    setStatus('New encryption keys generated and stored locally.');
-  };
-
-  const handleRegister = async () => {
-    const name = username.trim();
+  /** Publishes the profile; `rotateKey` also replaces the encryption key. */
+  const handleRegister = async (rotateKey = false) => {
+    const name = rotateKey && profile ? profile.username : username.trim();
     if (!name || saving || !address || !CONTRACT_IDS.userRegistry) return;
 
     const v = validateUsername(name);
-    if (!v.ok) {
+    // Rotation republishes the existing name, which may predate these rules.
+    if (!rotateKey && !v.ok) {
       setStatus(v.reason ?? 'Invalid username');
       return;
     }
@@ -74,13 +77,18 @@ export default function SettingsPage() {
     setSaving(true);
     setStatus(null);
     try {
-      const result = await registerUser(address, name, signTransaction, signAuthEntry);
-      setKeyPresent(true);
-      setPubKey(getStoredPublicKeyB64());
+      const result = await registerUser(address, name, signTransaction, signAuthEntry, {
+        rotateKey,
+      });
+      setKeyVersion((v) => v + 1);
       setStatus('Profile submitted — confirming on-chain.');
       void waitForSponsoredTransaction(result.hash)
         .then(() => {
-          setStatus('Profile updated on-chain.');
+          setStatus(
+            rotateKey
+              ? 'New encryption key published. Save a fresh backup.'
+              : 'Profile updated on-chain.',
+          );
           return refetch();
         })
         .catch((confirmationError) => {
@@ -89,7 +97,7 @@ export default function SettingsPage() {
         });
     } catch (err) {
       console.error('[Settings] register failed:', err);
-      setStatus('Registration failed — see console for details.');
+      setStatus('Registration failed. The username may be taken, or the wallet declined.');
     } finally {
       setSaving(false);
     }
@@ -154,7 +162,7 @@ export default function SettingsPage() {
                     className="brutal-input flex-1 bg-[var(--bg)] px-4 py-3 font-mono text-sm text-[var(--text)]"
                   />
                   <button
-                    onClick={handleRegister}
+                    onClick={() => handleRegister()}
                     disabled={saving || !username.trim()}
                     className="brutal-accent flex items-center justify-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)] disabled:opacity-30"
                   >
@@ -178,33 +186,50 @@ export default function SettingsPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              {keyPresent ? (
-                <ShieldCheck className="h-4 w-4 text-[var(--accent)]" strokeWidth={2} aria-hidden />
-              ) : (
-                <ShieldCheck className="h-4 w-4 text-[var(--text-faint)]" strokeWidth={2} aria-hidden />
-              )}
+              <ShieldCheck
+                className={`h-4 w-4 ${keyActive ? 'text-[var(--accent)]' : 'text-[var(--amber)]'}`}
+                strokeWidth={2}
+                aria-hidden
+              />
               <span className="font-mono text-sm text-[var(--text)]">
-                {keyPresent ? 'Local keypair active' : 'No local keypair'}
+                {keyActive
+                  ? 'Your published key is on this device'
+                  : publishedKey
+                    ? 'Your published key is not on this device'
+                    : 'No key published yet. Register a username to create one'}
               </span>
             </div>
 
-            {pubKey && (
+            {publishedKey && (
               <p className="mt-3 break-all border border-[var(--border)] bg-[var(--bg-inset)] p-3 font-mono text-[10px] leading-relaxed text-[var(--text-muted)]">
-                {pubKey.slice(0, 88)}…
+                {publishedKey}
               </p>
             )}
 
-            <button
-              onClick={generateKeys}
-              className="brutal mt-4 flex items-center gap-2 bg-[var(--bg)] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-[var(--text)]"
-            >
-              <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-              {keyPresent ? 'Rotate Keys' : 'Generate Keys'}
-            </button>
-            <p className="mt-3 font-mono text-[11px] leading-relaxed text-[var(--text-faint)]">
-              Private key stays in this browser only. Rotating invalidates your ability to decrypt
-              older messages — re-register afterward to publish the new public key.
-            </p>
+            {profile && (
+              <>
+                <button
+                  onClick={() => handleRegister(true)}
+                  disabled={saving}
+                  className="brutal mt-4 flex items-center gap-2 bg-[var(--bg)] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-[var(--text)] disabled:opacity-30"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                  Rotate key
+                </button>
+                <p className="mt-3 font-mono text-[11px] leading-relaxed text-[var(--text-faint)]">
+                  Creates a new key and publishes it. Old keys stay on this device so past messages
+                  remain readable. Your contacts will be asked to accept the new key.
+                </p>
+              </>
+            )}
+
+            {address && (
+              <KeyBackup
+                address={address}
+                hasKeys={keyCount > 0}
+                onRestored={() => setKeyVersion((v) => v + 1)}
+              />
+            )}
           </section>
 
           {/* Appearance */}
@@ -265,6 +290,7 @@ export default function SettingsPage() {
                     Share your address
                   </span>
                   <QrCode data={address} size={160} />
+                  <InviteButton className="brutal mt-4 bg-[var(--bg)] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-[var(--text)]" />
                 </div>
               )}
 

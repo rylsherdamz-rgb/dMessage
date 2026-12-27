@@ -16,7 +16,7 @@ Big tech companies treat your private conversations as their free data mine. Eve
 
 Your data is not their product. Your words are not their training set.
 
-Messages are encrypted on your device using X25519 ECDH key exchange + AES-GCM-256 — the same standards militaries and security professionals trust. The encrypted blobs live on IPFS, not on a corporate server. Only cryptographic hashes and metadata touch the Stellar Soroban blockchain, which no single entity controls. No servers to subpoena. No database to breach. No CEO to decide your data is worth more than your privacy.
+Messages are encrypted on your device using ECDH P-256 key exchange + AES-256-GCM, then written to the recipient's inbox on the Stellar Soroban blockchain. Attachments and long messages are encrypted and stored on IPFS. There is no message database to breach. Who messaged whom, and when, is public on-chain: see [SECURITY.md](SECURITY.md) for exactly what is and isn't protected.
 
 ## Project Vision
 
@@ -29,8 +29,11 @@ A world where:
 ## Key Features
 
 - **Stellar Wallet Identity**: Login with Freighter, Albedo, or any Stellar wallet via Wallet Kit
-- **End-to-End Encryption**: X25519 ECDH key exchange + AES-GCM-256 symmetric encryption (Web Crypto API)
-- **Decentralized Storage**: IPFS for encrypted message content, Soroban for metadata/hashes
+- **End-to-End Encryption**: ECDH P-256 + HKDF + AES-256-GCM (Web Crypto API). The app refuses to send anything it can't encrypt
+- **Safety Numbers**: Verify contacts out-of-band; key changes pause sending until you accept them
+- **Encrypted Key Backup**: Move your keys between devices with a passphrase-protected file
+- **Invite Links**: Share `/invite/<address>` to start a chat
+- **Decentralized Storage**: Soroban for encrypted messages, IPFS for encrypted attachments and long messages
 - **Real-time Threads**: Live message updates via React Query + Soroban contract queries
 - **Media Support**: Text and image sharing with IPFS pinning
 - **Wallet Integration**: Native Stellar transaction signing for contract interactions
@@ -300,7 +303,7 @@ Required variables:
 - `NEXT_PUBLIC_CONTRACT_USER_REGISTRY` — Deployed UserRegistry contract ID
 - `NEXT_PUBLIC_CONTRACT_SOCIAL_GRAPH` — Deployed SocialGraph contract ID
 - `NEXT_PUBLIC_CONTRACT_MESSAGES` — Deployed MessageContract contract ID
-- `NEXT_PUBLIC_IPFS_PIN_API` — IPFS pinning service API endpoint
+- `PINATA_JWT` — Pinata key for encrypted attachments. Server-only: never prefix it with `NEXT_PUBLIC_`
 
 ### Run Development Server
 
@@ -415,13 +418,13 @@ View the dMessage pitch deck:
 
 ### Cryptographic Protocol
 
-dMessage uses a hybrid E2EE scheme combining X25519 ECDH key exchange with AES-GCM-256 symmetric encryption:
+All cryptography is in [`frontend/src/lib/crypto.ts`](frontend/src/lib/crypto.ts) and uses the browser's Web Crypto API:
 
-1. **Key Generation**: Each user generates an X25519 keypair stored in their browser's `localStorage` (never leaked to the network).
-2. **Key Registration**: The public key is published on-chain via the `UserRegistry` contract during registration.
-3. **Session Key Derivation**: When Alice messages Bob, her client fetches Bob's public key from the contract and computes a shared secret via `ECDH(Alice_priv, Bob_pub)`. This shared secret is fed through HKDF to derive a 256-bit AES key.
-4. **Encryption**: The plaintext message is encrypted with AES-GCM-256 using a random 12-byte IV. The IV + ciphertext form the encrypted payload.
-5. **Storage**: The encrypted payload is uploaded to IPFS as a JSON blob. Only the IPFS content hash (CID) is sent to the Soroban contract, keeping message content off-chain.
+1. **Key generation**: Each wallet address gets its own ECDH P-256 keypair, stored in `localStorage`. Retired keys are kept so older messages stay readable.
+2. **Key registration**: The public key (SPKI, 91 bytes) is published in `UserRegistry` during registration.
+3. **Key agreement**: `ECDH(Alice_priv, Bob_pub)` goes through HKDF-SHA-256, bound to both addresses, to give a 256-bit AES key.
+4. **Encryption**: AES-256-GCM with a random 12-byte IV. Plaintext is padded in 32-byte steps. The header and both addresses are authenticated.
+5. **Storage**: The envelope (magic, two 4-byte key ids, IV, ciphertext) goes on-chain if it fits in 256 bytes. Longer bodies and attachments are encrypted with one-time random keys and stored on IPFS; those keys travel inside the encrypted envelope.
 
 ### Smart Contract Architecture
 
@@ -442,10 +445,10 @@ functions and add `*_sponsored` entry points plus per-sponsor accounting (see
 ### Frontend Architecture
 
 - **Wallet Integration**: `WalletProvider` wraps the app, connecting via Stellar Wallet Kit. Supports Freighter, Albedo, and Wallet Connect.
-- **Key Management**: `keystore.ts` handles X25519 key generation (via `@noble/curves`), storage, and retrieval.
-- **Encryption Pipeline**: `crypto.ts` provides `encryptMessage` and `decryptMessage` using Web Crypto API.
+- **Key Management**: `keystore.ts` stores per-address keyrings, pins peer keys and handles encrypted backups.
+- **Encryption Pipeline**: `useSecureChannel` decides whether a chat can be encrypted; `crypto.ts` seals and opens messages.
 - **Data Fetching**: React Query manages contract state with configurable polling intervals for real-time updates.
-- **IPFS Layer**: `ipfs.ts` uploads encrypted payloads to Pinata and fetches them via public gateways.
+- **IPFS Layer**: `ipfs.ts` encrypts blobs and uploads them through `/api/ipfs`, which holds the Pinata key.
 
 ### Project Structure
 
@@ -493,7 +496,7 @@ dMessage/
 - **Dark/Light Mode**: Toggle in **Settings → Appearance**.
 - **QR Code**: In **Settings → Account**, click the QR code to share your address.
 - **Read Receipts**: Messages show ✓ (delivered) and ✓✓ (read) indicators.
-- **Encryption Keys**: Manage your keypair in **Settings → Encryption Keys**. Rotate keys if needed, then re-register to publish the new public key.
+- **Encryption Keys**: Manage your keypair in **Settings → Encryption Keys**. Save an encrypted backup before switching device. Rotating publishes a new key; old messages stay readable on this device.
 - **Network Status**: Your connection to Stellar Testnet is shown in **Settings → Account**.
 
 ### Troubleshooting
@@ -507,11 +510,11 @@ dMessage/
 
 ## Security
 
-- All smart contracts undergo third-party audit before mainnet deployment
-- Client-side E2EE using standards-compliant Web Crypto API (ECDH + AES-GCM)
-- Bug bounty program via Immunefi (post-launch)
-- Regular dependency updates with Dependabot
-- Formal verification of critical contract functions (in progress)
+See [SECURITY.md](SECURITY.md) for the threat model, known limits and how to report a vulnerability.
+
+- Client-side E2EE using the standard Web Crypto API (ECDH + AES-GCM)
+- Strict Content Security Policy and no third-party scripts on app routes
+- Contracts reviewed internally ([report](contracts/gasless/SECURITY_AUDIT.md)); no independent audit yet
 
 ## Future Scope
 
@@ -544,7 +547,7 @@ We welcome contributions of all kinds — code, design, documentation, testing, 
 See the [Getting Started](#getting-started) section above. After setup, run the test suite:
 
 ```bash
-cd frontend && npm run build
+cd frontend && npm run test:unit && npm run build && npm run test:e2e
 ```
 
 Smart contract tests:
@@ -563,7 +566,7 @@ cd contracts/gasless && cargo test
 ### Reporting Issues
 
 - **Bug reports**: Open a [GitHub Issue](https://github.com/rylsherdamz-rgb/dMessage/issues) with steps to reproduce
-- **Security vulnerabilities**: Email the maintainers directly (see security policy)
+- **Security vulnerabilities**: Follow [SECURITY.md](SECURITY.md); please don't open a public issue
 - **Feature requests**: Use the [Discussions](https://github.com/rylsherdamz-rgb/dMessage/discussions) tab
 
 ### Community

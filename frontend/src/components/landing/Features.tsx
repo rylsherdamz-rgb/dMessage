@@ -23,35 +23,35 @@ const FEATURES: Feature[] = [
   {
     no: '01',
     title: 'End-to-End Encrypted',
-    body: 'X25519 ECDH key exchange with AES-GCM-256. Messages are sealed client-side — only you and the recipient hold the keys.',
+    body: 'ECDH P-256 key exchange with AES-256-GCM. Messages are encrypted in your browser, and only you and the recipient hold the keys.',
     Icon: Lock,
     accent: 'var(--accent)',
   },
   {
     no: '02',
     title: 'Wallet Identity',
-    body: 'No emails, no passwords. Your Stellar wallet is your identity. Connect Freighter, Albedo, or any Wallet Kit signer.',
+    body: 'No emails, no passwords. Your Stellar wallet is your identity. Connect Freighter, xBull, LOBSTR or Hana.',
     Icon: Wallet,
     accent: 'var(--cyan)',
   },
   {
     no: '03',
-    title: 'On-Chain Storage',
-    body: 'Encrypted message content is stored directly on Soroban — no IPFS, no off-chain blobs. No central server to seize, censor, or shut down.',
+    title: 'No Message Database',
+    body: 'Encrypted messages live on the Stellar blockchain. Larger ones and attachments go to IPFS, encrypted. There is no company database of your chats to breach.',
     Icon: Globe,
     accent: 'var(--violet)',
   },
   {
     no: '04',
-    title: 'On-Chain Integrity',
-    body: 'Every message hash is anchored to Soroban. Tamper-evident, ordered, and verifiable without trusting any intermediary.',
+    title: 'Safety Numbers',
+    body: 'Compare a short number with your contact to confirm nobody swapped your keys. If a key changes later, sending pauses until you approve it.',
     Icon: Link2,
     accent: 'var(--amber)',
   },
   {
     no: '05',
-    title: 'Low Gas Costs',
-    body: 'A read-heavy storage pattern keeps writes cheap. Only hashes hit the chain — the heavy payload stays off-chain.',
+    title: 'Sponsored Fees',
+    body: 'A relayer can pay the network fee for you, so a new wallet can start chatting without holding any XLM. You only sign.',
     Icon: Zap,
     accent: 'var(--accent)',
   },
@@ -74,7 +74,7 @@ export function Features() {
             Why dMessage
           </span>
         </div>
-        <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight">
+        <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight">
           Private by default.
           <br />
           <span className="text-stroke-accent">Yours by design.</span>

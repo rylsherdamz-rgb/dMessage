@@ -1,45 +1,19 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useWallet } from '@/components/wallet/WalletProvider';
-import { CONTRACT_IDS } from '@/lib/stellar';
-import { readContract, arg } from '@/lib/soroban';
+import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
+import { useUnreadCount } from '@/hooks/useUnread';
 
-interface RawInboxMessage {
-  sender: string;
-  read: boolean;
-}
-
+/** Prefixes the page's own title with the unread count, e.g. "(3) Settings". */
 export function UnreadTitle() {
-  const { address, isConnected } = useWallet();
-  const [total, setTotal] = useState(0);
+  const { data: total = 0 } = useUnreadCount();
+  const pathname = usePathname();
 
   useEffect(() => {
-    if (!address || !isConnected || !CONTRACT_IDS.messages) return;
-    let cancelled = false;
-    const fetchUnread = async () => {
-      try {
-        const raw = await readContract<RawInboxMessage[]>(
-          CONTRACT_IDS.messages,
-          'get_messages',
-          [arg.address(address), arg.u32(0), arg.u32(100)],
-          address,
-        );
-        if (cancelled) return;
-        const count = (raw ?? []).filter((m) => m.sender !== address && !m.read).length;
-        setTotal(count);
-      } catch { /* ignore */ }
-    };
-    fetchUnread();
-    const id = setInterval(fetchUnread, 10_000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [address, isConnected]);
-
-  useEffect(() => {
-    document.title = total > 0
-      ? `(${total > 99 ? '99+' : total}) dMessage`
-      : 'dMessage — Decentralized Messaging on Stellar';
-  }, [total]);
+    const base = document.title.replace(/^\(\d+\+?\) /, '');
+    const next = total > 0 ? `(${total > 99 ? '99+' : total}) ${base}` : base;
+    if (next !== document.title) document.title = next;
+  }, [total, pathname]);
 
   return null;
 }

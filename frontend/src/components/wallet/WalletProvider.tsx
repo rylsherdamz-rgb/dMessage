@@ -3,14 +3,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  StellarWalletsKit,
-  Networks,
-} from '@creit.tech/stellar-wallets-kit';
-import { FreighterModule } from '@creit.tech/stellar-wallets-kit/modules/freighter';
-import { xBullModule } from '@creit.tech/stellar-wallets-kit/modules/xbull';
-import { LobstrModule } from '@creit.tech/stellar-wallets-kit/modules/lobstr';
-import { HanaModule } from '@creit.tech/stellar-wallets-kit/modules/hana';
-import {
   getAddress,
   isConnected,
   requestAccess,
@@ -26,8 +18,39 @@ export interface AuthEntrySignature {
   publicKey: string;
 }
 
-function getNetwork(): Networks {
-  return Networks.TESTNET;
+const NETWORK = 'Test SDF Network ; September 2015';
+
+type Kit = typeof import('@creit.tech/stellar-wallets-kit').StellarWalletsKit;
+let kitPromise: Promise<Kit> | null = null;
+
+/**
+ * Loads the multi-wallet kit in the browser only. It needs `window` at import
+ * time; importing it statically would stop every page from being server-rendered.
+ */
+function loadKit(): Promise<Kit> {
+  kitPromise ??= (async () => {
+    const [kit, freighter, xbull, lobstr, hana] = await Promise.all([
+      import('@creit.tech/stellar-wallets-kit'),
+      import('@creit.tech/stellar-wallets-kit/modules/freighter'),
+      import('@creit.tech/stellar-wallets-kit/modules/xbull'),
+      import('@creit.tech/stellar-wallets-kit/modules/lobstr'),
+      import('@creit.tech/stellar-wallets-kit/modules/hana'),
+    ]);
+    kit.StellarWalletsKit.init({
+      modules: [
+        new freighter.FreighterModule(),
+        new xbull.xBullModule(),
+        new lobstr.LobstrModule(),
+        new hana.HanaModule(),
+      ],
+      network: kit.Networks.TESTNET,
+    });
+    return kit.StellarWalletsKit;
+  })().catch((err) => {
+    kitPromise = null; // a failed download can be retried on the next click
+    throw err;
+  });
+  return kitPromise;
 }
 
 interface WalletContext {
@@ -81,16 +104,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Init Stellar Wallet Kit for multi-wallet auth modal
-    StellarWalletsKit.init({
-      modules: [
-        new FreighterModule(),
-        new xBullModule(),
-        new LobstrModule(),
-        new HanaModule(),
-      ],
-      network: getNetwork(),
-    });
+    // Preload the multi-wallet modal so the first click opens it immediately.
+    loadKit().catch(() => {});
 
     // Original Freighter auto-detect
     (async () => {
@@ -112,7 +127,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setIsConnecting(true);
     try {
       // Try Stellar Wallet Kit auth modal first (multi-wallet)
-      const { address: addr } = await StellarWalletsKit.authModal();
+      const { address: addr } = await (await loadKit()).authModal();
       setAddress(addr);
     } catch {
       // Fallback: Freighter direct connect
@@ -128,20 +143,19 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, [sync]);
 
   const disconnect = useCallback(() => {
-    StellarWalletsKit.disconnect();
+    loadKit().then((kit) => kit.disconnect()).catch(() => {});
     setAddress(null);
   }, []);
 
   const signTransaction = useCallback(async (xdr: string): Promise<string> => {
-    const network = getNetwork();
     try {
-      const { signedTxXdr } = await StellarWalletsKit.signTransaction(xdr, {
-        networkPassphrase: network,
+      const { signedTxXdr } = await (await loadKit()).signTransaction(xdr, {
+        networkPassphrase: NETWORK,
       });
       return signedTxXdr;
     } catch {
       const { signedTxXdr } = await freighterSign(xdr, {
-        networkPassphrase: network,
+        networkPassphrase: NETWORK,
       });
       return signedTxXdr;
     }
@@ -150,11 +164,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const signAuthEntry = useCallback(
     async (preimageXdrBase64: string): Promise<AuthEntrySignature> => {
       if (!address) throw new Error('Wallet not connected');
-      const network = getNetwork();
-      // Prefer the multi-wallet kit; fall back to Freighter directly.
+        // Prefer the multi-wallet kit; fall back to Freighter directly.
       try {
-        const res = await StellarWalletsKit.signAuthEntry(preimageXdrBase64, {
-          networkPassphrase: network,
+        const res = await (await loadKit()).signAuthEntry(preimageXdrBase64, {
+          networkPassphrase: NETWORK,
           address,
         });
         if (!res.signedAuthEntry) throw new Error('Empty auth-entry signature');

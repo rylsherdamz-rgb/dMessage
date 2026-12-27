@@ -7,9 +7,9 @@ const LINKS = [
   {
     heading: 'Protocol',
     items: [
-      { label: 'Features', href: '#features' },
-      { label: 'How it works', href: '#how' },
-      { label: 'Contracts', href: '#contracts' },
+      { label: 'Features', href: '/#features' },
+      { label: 'How it works', href: '/#how' },
+      { label: 'Contracts', href: '/#contracts' },
     ],
   },
   {
@@ -24,6 +24,8 @@ const LINKS = [
     items: [
       { label: 'About Us', href: '/about' },
       { label: 'Contact Us', href: '/contact' },
+      { label: 'Security', href: '/security' },
+      { label: 'Privacy', href: '/privacy' },
     ],
   },
   {

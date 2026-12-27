@@ -18,17 +18,17 @@ const STEPS: Step[] = [
   {
     no: '02',
     title: 'Register',
-    body: 'Publish your X25519 public key to the UserRegistry contract so others can encrypt messages to you.',
+    body: 'Pick a username and publish your public key to the UserRegistry contract so others can encrypt messages to you.',
   },
   {
     no: '03',
     title: 'Encrypt',
-    body: 'Messages are sealed in your browser with a shared secret derived via ECDH, then stored on-chain.',
+    body: 'Messages are sealed in your browser with a key only you and your contact can derive.',
   },
   {
     no: '04',
-    title: 'Anchor',
-    body: 'The encrypted content is written to Soroban, ordered within your inbox. Tamper-evident, forever.',
+    title: 'Send',
+    body: 'The encrypted message is written to your contact’s inbox on Soroban. Their browser decrypts it.',
   },
 ];
 
@@ -46,7 +46,7 @@ export function HowItWorks() {
               How it works
             </span>
           </div>
-          <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight">
+          <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight">
             Four steps from
             <br />
             wallet to whisper.

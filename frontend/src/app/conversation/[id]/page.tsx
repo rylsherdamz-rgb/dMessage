@@ -1,10 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowLeft, Check, Copy, Send, ShieldCheck, X, Paperclip, Loader2, Search, ChevronUp, ChevronDown } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, Check, Copy, Send, ShieldAlert, ShieldCheck, X, Paperclip, Loader2, Search, ChevronUp, ChevronDown } from 'lucide-react';
 import Fuse from 'fuse.js';
 import { ChatShell } from '@/components/chat/ChatShell';
 import { ConnectGate } from '@/components/layout/ConnectGate';
@@ -12,26 +13,55 @@ import { Nav } from '@/components/layout/Nav';
 import { MessageBubble } from '@/components/conversation/MessageBubble';
 import { Avatar } from '@/components/ui/Avatar';
 import { Spinner } from '@/components/ui/Spinner';
-import { useMessages, messagesQueryKey, type MessageData } from '@/hooks/useMessages';
+import { useMessages, THREAD_KEY } from '@/hooks/useMessages';
+import { useSecureChannel } from '@/hooks/useSecureChannel';
+import { ChannelNotice } from '@/components/conversation/ChannelNotice';
+import { SafetyPanel } from '@/components/conversation/SafetyPanel';
 import { useProfile } from '@/hooks/useProfile';
 import { useArchive } from '@/hooks/useArchive';
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { CONTRACT_IDS } from '@/lib/stellar';
 import { arg } from '@/lib/soroban';
 import { waitForSponsoredTransaction, writeMaybeSponsored } from '@/lib/gasless';
-import { uploadToIpfs, uploadPayload } from '@/lib/ipfs';
-import { useTypingIndicator } from '@/hooks/useTypingIndicator';
+import type { MessageBody } from '@/lib/crypto';
+import { compactBody, uploadFile } from '@/lib/ipfs';
+import { markSeen } from '@/lib/inbox';
+import { isStellarAddress } from '@/lib/site';
 
 export default function ConversationPage() {
   const { id } = useParams<{ id: string }>();
+  if (!isStellarAddress(id)) return <InvalidAddress />;
+  // Keyed so drafts, attachments and search never carry over to another peer.
+  return <Conversation key={id} peerAddress={id} />;
+}
+
+function InvalidAddress() {
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Nav />
+      <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+        <h1 className="font-mono text-xl font-black tracking-tight">Not a Stellar address</h1>
+        <p className="max-w-sm font-mono text-xs leading-relaxed text-[var(--text-muted)]">
+          Conversation links end in a 56-character address that starts with G. Check the link and
+          try again.
+        </p>
+        <Link href="/dashboard" className="font-mono text-xs text-[var(--accent)] underline">
+          Back to chats
+        </Link>
+      </main>
+    </div>
+  );
+}
+
+function Conversation({ peerAddress }: { peerAddress: string }) {
   const router = useRouter();
   const { address, isConnected, signTransaction, signAuthEntry } = useWallet();
   const queryClient = useQueryClient();
-  const peerAddress = id;
   const { hide } = useArchive();
-  const { data: messages, isLoading } = useMessages(peerAddress);
+  const { data: messages, isLoading, isError: loadFailed } = useMessages(peerAddress);
+  const channel = useSecureChannel(peerAddress);
+  const [showSafety, setShowSafety] = useState(false);
   const { data: peerProfile } = useProfile(peerAddress);
-  const { isTyping } = useTypingIndicator(peerAddress);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -79,11 +109,12 @@ export default function ConversationPage() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Rows are measured as they render, so jump by index: the container's
+  // scrollHeight is only an estimate until then.
+  const messageCount = messages?.length ?? 0;
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages]);
+    if (messageCount > 0) virtualizer.scrollToIndex(messageCount - 1, { align: 'end' });
+  }, [messageCount, virtualizer]);
 
   useEffect(() => {
     if (!sendError) return;
@@ -105,9 +136,11 @@ export default function ConversationPage() {
     setTimeout(() => setCopiedAddress(false), 1500);
   }, [peerAddress]);
 
-  const sendMessage = useCallback(async (text: string) => {
-    if (!address || !peerAddress || !CONTRACT_IDS.messages) return;
-    const contentBytes = new TextEncoder().encode(text);
+  const { seal } = channel;
+  const sendMessage = useCallback(async (body: MessageBody) => {
+    if (!address || !CONTRACT_IDS.messages) return;
+    // Everything that reaches the public chain goes through seal().
+    const contentBytes = await seal(body);
     const result = await writeMaybeSponsored(
       CONTRACT_IDS.messages,
       'send_message',
@@ -116,26 +149,31 @@ export default function ConversationPage() {
       signTransaction,
       signAuthEntry,
     );
-    const key = messagesQueryKey(CONTRACT_IDS.messages, address, peerAddress);
     void waitForSponsoredTransaction(result.hash)
-      .then(() => queryClient.invalidateQueries({ queryKey: key }))
+      .then(async () => {
+        await queryClient.invalidateQueries({ queryKey: ['inbox'] });
+        await queryClient.invalidateQueries({ queryKey: [THREAD_KEY] });
+      })
       .catch((confirmationError) => {
         console.error('[Conversation] message confirmation failed:', confirmationError);
+        setSendError('Your last message was not confirmed on-chain. Send it again.');
       });
-  }, [address, peerAddress, signTransaction, signAuthEntry, queryClient]);
+  }, [address, peerAddress, seal, signTransaction, signAuthEntry, queryClient]);
 
-  // When the thread is open, optimistically mark all messages as read locally.
-  // No contract write — no wallet popup, no gas fee.
+  // Clear the unread badge locally: no wallet prompt, and nothing published
+  // about when messages were read.
   useEffect(() => {
-    if (!address || !peerAddress || !messages?.length) return;
-
-    const hasUnread = messages.some((m) => m.sender === peerAddress && !m.read);
-    if (!hasUnread) return;
-
-    queryClient.setQueryData<MessageData[]>(
-      messagesQueryKey(CONTRACT_IDS.messages, address, peerAddress),
-      (prev) => prev?.map((m) => (m.sender === peerAddress ? { ...m, read: true } : m)),
-    );
+    if (!address || !messages) return;
+    const markLatest = () => {
+      if (document.visibilityState !== 'visible') return;
+      const latest = Math.max(0, ...messages.filter((m) => m.sender === peerAddress).map((m) => m.timestamp));
+      if (latest && markSeen(address, peerAddress, latest)) {
+        void queryClient.invalidateQueries({ queryKey: ['unread-count'] });
+      }
+    };
+    markLatest();
+    document.addEventListener('visibilitychange', markLatest);
+    return () => document.removeEventListener('visibilitychange', markLatest);
   }, [messages, address, peerAddress, queryClient]);
 
   const attachFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -147,44 +185,36 @@ export default function ConversationPage() {
 
   const handleSend = useCallback(async () => {
     const text = input.trim();
-    if ((!text && !attachedFile) || sending || !address || !peerAddress) return;
+    if ((!text && !attachedFile) || sending || channel.status !== 'ready') return;
 
     setSending(true);
     setSendError(null);
 
     try {
+      const body: MessageBody = {};
+      if (text) body.t = text;
       if (attachedFile) {
         setUploading(true);
-        const fileResult = await uploadToIpfs(attachedFile);
-        if (!fileResult) {
-          setSendError('File upload failed — check Pinata API key');
-          setUploading(false);
-          setSending(false);
-          return;
-        }
-        const payloadCid = await uploadPayload({ t: text || undefined, f: fileResult.cid, n: attachedFile.name });
-        if (!payloadCid) {
-          setSendError('Message upload failed');
-          setUploading(false);
-          setSending(false);
-          return;
-        }
-        setUploading(false);
-        await sendMessage(payloadCid.cid);
-      } else {
-        await sendMessage(text);
+        body.f = await uploadFile(attachedFile);
       }
+      const compact = await compactBody(body);
+      setUploading(false);
+      await sendMessage(compact);
       setInput('');
       setAttachedFile(null);
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
     } catch (err) {
       console.error('[ConversationPage] send failed:', err);
-      setSendError('Transaction failed — check your wallet and try again');
+      setSendError(
+        err instanceof Error && /too large|upload|configured/i.test(err.message)
+          ? err.message
+          : 'Transaction failed — check your wallet and try again',
+      );
     } finally {
       setUploading(false);
       setSending(false);
     }
-  }, [input, attachedFile, sending, address, peerAddress, sendMessage]);
+  }, [input, attachedFile, sending, channel.status, sendMessage]);
 
   if (!isConnected) {
     return (
@@ -198,6 +228,8 @@ export default function ConversationPage() {
   const displayName = peerProfile?.username
     ? `@${peerProfile.username}`
     : `${peerAddress.slice(0, 6)}…${peerAddress.slice(-4)}`;
+
+  const secure = channel.status === 'ready';
 
   return (
     <ChatShell activeId={peerAddress}>
@@ -229,20 +261,29 @@ export default function ConversationPage() {
                 )}
               </button>
             </div>
-            {isTyping ? (
-              <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--amber)]">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--amber)] opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--amber)]" />
-                </span>
-                typing…
-              </p>
-            ) : (
-              <p className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+            <button
+              onClick={() => setShowSafety((v) => !v)}
+              aria-expanded={showSafety}
+              title="View safety number"
+              className={`flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider hover:underline ${
+                secure ? 'text-[var(--accent)]' : 'text-[var(--amber)]'
+              }`}
+            >
+              {channel.verified ? (
+                <BadgeCheck className="h-3 w-3" strokeWidth={2} aria-hidden />
+              ) : secure ? (
                 <ShieldCheck className="h-3 w-3" strokeWidth={2} aria-hidden />
-                <span className="hidden sm:inline">End-to-end</span> encrypted
-              </p>
-            )}
+              ) : (
+                <ShieldAlert className="h-3 w-3" strokeWidth={2} aria-hidden />
+              )}
+              {channel.status === 'loading'
+                ? 'Checking keys…'
+                : !secure
+                  ? 'Not secured'
+                  : channel.verified
+                    ? 'Encrypted · verified'
+                    : 'End-to-end encrypted'}
+            </button>
           </div>
           <button
             onClick={() => { setShowSearch((s) => !s); setSearchQuery(''); }}
@@ -264,6 +305,15 @@ export default function ConversationPage() {
             <X className="h-5 w-5" strokeWidth={2} />
           </button>
         </header>
+
+        {showSafety && (
+          <SafetyPanel
+            peerName={displayName}
+            number={channel.safetyNumber}
+            verified={channel.verified}
+            onSetVerified={channel.setVerified}
+          />
+        )}
 
         {/* Message search bar */}
         {showSearch && (
@@ -323,6 +373,11 @@ export default function ConversationPage() {
               <Spinner />
             </div>
           )}
+          {loadFailed && !messages && (
+            <p className="py-16 text-center font-mono text-xs text-[var(--text-muted)]">
+              Couldn&apos;t load messages from the network. Retrying…
+            </p>
+          )}
           {!isLoading && messages?.length === 0 && (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 sm:px-6">
               <Avatar seed={peerAddress} size={64} />
@@ -330,9 +385,6 @@ export default function ConversationPage() {
               <p className="font-mono text-xs text-[var(--text-muted)]">
                 This conversation is empty — send the first message
               </p>
-              <div className="mt-2 flex items-center gap-2 font-mono text-[10px] text-[var(--text-faint)]">
-                <span className="rounded border border-[var(--border)] px-2 py-1">Messages are end-to-end encrypted</span>
-              </div>
             </div>
           )}
           {displayMessages.length > 0 && (
@@ -356,12 +408,9 @@ export default function ConversationPage() {
                     style={{ transform: `translateY(${virtualItem.start}px)` }}
                   >
                     <MessageBubble
-                      timestamp={msg.timestamp}
-                      content={msg.content}
+                      message={msg}
                       isOwn={msg.sender === address}
                       index={virtualItem.index}
-                      senderAddress={msg.sender}
-                      read={msg.read}
                     />
                   </div>
                 );
@@ -376,6 +425,8 @@ export default function ConversationPage() {
             {sendError}
           </div>
         )}
+
+        <ChannelNotice status={channel.status} onAccept={channel.accept} />
 
         {/* Composer area */}
         <div className="border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 sm:p-4">
@@ -423,8 +474,9 @@ export default function ConversationPage() {
                     handleSend();
                   }
                 }}
-                placeholder="Type a message…"
-                disabled={sending}
+                placeholder={secure ? 'Type an encrypted message…' : 'Sending is off until this chat can be encrypted'}
+                aria-label="Message"
+                disabled={sending || !secure}
                 rows={1}
                 className="brutal-input min-w-0 w-full resize-none bg-[var(--bg)] px-3 py-2.5 font-mono text-xs text-[var(--text)] placeholder-[var(--text-muted)] disabled:opacity-40 sm:px-4 sm:py-3 sm:text-sm"
               />
@@ -432,7 +484,7 @@ export default function ConversationPage() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={sending}
+              disabled={sending || !secure}
               aria-label="Attach file"
               className="brutal flex h-10 w-10 shrink-0 items-center justify-center bg-[var(--bg)] text-[var(--text-muted)] disabled:opacity-30 sm:h-auto sm:w-auto sm:px-3 sm:py-3"
             >
@@ -447,7 +499,7 @@ export default function ConversationPage() {
             />
             <button
               type="submit"
-              disabled={sending || (!input.trim() && !attachedFile)}
+              disabled={sending || !secure || (!input.trim() && !attachedFile)}
               aria-label="Send"
               className="brutal-accent flex h-10 w-10 shrink-0 items-center justify-center gap-2 bg-black text-[var(--accent)] disabled:opacity-30 sm:h-auto sm:w-auto sm:px-5 sm:py-3"
             >

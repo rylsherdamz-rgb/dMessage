@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Loader2, X, Search, MessageSquarePlus } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
@@ -11,6 +12,7 @@ import { useProfile } from '@/hooks/useProfile';
 import { useArchive } from '@/hooks/useArchive';
 import { useUnreadCount } from '@/hooks/useUnread';
 import { CONTRACT_IDS } from '@/lib/stellar';
+import { isStellarAddress } from '@/lib/site';
 import { arg } from '@/lib/soroban';
 import { waitForSponsoredTransaction, writeMaybeSponsored } from '@/lib/gasless';
 
@@ -19,10 +21,13 @@ export function ConversationSidebar({ activeId }: { activeId?: string }) {
   const { data: conversations, isLoading, refetch } = useConversations();
   const { isArchived, hide, hideAll } = useArchive();
 
-  const [newPeer, setNewPeer] = useState('');
+  // `/dashboard?new=G…` (from an invite link) opens the form pre-filled.
+  const invited = useSearchParams().get('new') ?? '';
+  const prefill = isStellarAddress(invited) ? invited : '';
+  const [newPeer, setNewPeer] = useState(prefill);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [showNew, setShowNew] = useState(false);
+  const [showNew, setShowNew] = useState(!!prefill);
   const [searchQuery, setSearchQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -46,6 +51,10 @@ export function ConversationSidebar({ activeId }: { activeId?: string }) {
   const handleCreate = async () => {
     const peer = newPeer.trim();
     if (!peer || creating || !address || !CONTRACT_IDS.socialGraph) return;
+    if (!isStellarAddress(peer)) {
+      setCreateError('Enter a 56-character Stellar address that starts with G');
+      return;
+    }
     setCreating(true);
     setCreateError(null);
     try {

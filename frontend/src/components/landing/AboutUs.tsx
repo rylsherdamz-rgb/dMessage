@@ -24,21 +24,21 @@ const PILLARS = [
     Icon: Globe,
     accent: 'var(--cyan)',
     title: 'Decentralised by design',
-    body: 'There is no dMessage server that can be subpoenaed, breached, or shut down. Encrypted message content lives on IPFS; only cryptographic hashes and metadata touch the Stellar Soroban blockchain, which no single entity controls.',
+    body: 'There is no dMessage database of your chats to breach. Encrypted messages are stored on the Stellar blockchain, with attachments encrypted on IPFS. We run a small relayer that pays network fees, and the app works without it.',
   },
   {
     no: '03',
     Icon: ShieldCheck,
     accent: 'var(--violet)',
-    title: 'Military-grade encryption',
-    body: 'Messages are sealed on your device using X25519 ECDH key exchange combined with AES-GCM-256 — the same standards relied on by security professionals worldwide. Your private keys never leave your browser.',
+    title: 'Standard, reviewable encryption',
+    body: 'Messages are sealed on your device with ECDH P-256 and AES-256-GCM, using the browser’s built-in cryptography. Your private keys stay in your browser unless you export an encrypted backup.',
   },
   {
     no: '04',
     Icon: Users,
     accent: 'var(--amber)',
     title: 'Community-first',
-    body: 'dMessage is open source and community-driven. Real users tested the platform and shaped every major feature — from dark mode and QR codes to read receipts and emoji reactions. Your feedback drives the roadmap.',
+    body: 'dMessage is open source and community-driven. Real users tested the platform and shaped every major feature — from dark mode and QR codes to search and file sharing. Your feedback drives the roadmap.',
   },
   {
     no: '05',
@@ -58,12 +58,11 @@ const PILLARS = [
 
 /* ─── Timeline milestones ────────────────────────────────────────────────── */
 const MILESTONES = [
-  { year: '2024', label: 'Concept & first on-chain prototype on Stellar Testnet' },
-  { year: 'Q1 2025', label: 'X25519 ECDH + AES-GCM-256 encryption pipeline shipped' },
-  { year: 'Q2 2025', label: 'Gasless / fee-sponsored contracts deployed; real users onboarded' },
-  { year: 'Q3 2025', label: 'Security audit completed; contracts hardened and redeployed' },
-  { year: 'Q4 2025', label: 'Mainnet launch on Stellar · 20-user feedback round shipped' },
-  { year: '2026+', label: 'Group chats, mobile app, DAO governance — see the roadmap' },
+  { year: 'Jun 2026', label: 'First contracts and web app on Stellar testnet' },
+  { year: 'Jun 2026', label: 'Internal contract security review; contracts hardened and redeployed' },
+  { year: 'Jul 2026', label: 'Fee-sponsored contracts, and a feedback round with 20 testers' },
+  { year: 'Dec 2026', label: 'End-to-end encryption enforced for every message; key backup and safety numbers' },
+  { year: 'Next', label: 'Independent audit, group chats, mobile app' },
 ];
 
 /* ─── Component ──────────────────────────────────────────────────────────── */
@@ -80,7 +79,7 @@ export function AboutUs() {
                 About dMessage
               </span>
             </div>
-            <h1 className="mt-5 max-w-3xl font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
+            <h1 className="mt-5 max-w-3xl font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
               Escape the surveillance.
               <br />
               <span className="text-stroke-accent">Own your conversations.</span>
@@ -106,7 +105,7 @@ export function AboutUs() {
               Our principles
             </span>
           </div>
-          <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
+          <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
             What we stand for.
           </h2>
         </Reveal>
@@ -151,7 +150,7 @@ export function AboutUs() {
                 Our story
               </span>
             </div>
-            <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
+            <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
               Built in the open,
               <br />
               shipped to the world.
@@ -182,7 +181,7 @@ export function AboutUs() {
               Our vision
             </span>
           </div>
-          <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
+          <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
             A world where privacy
             <br />
             is the default.

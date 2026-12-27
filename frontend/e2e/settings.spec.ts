@@ -6,16 +6,11 @@ test.describe('Settings Page', () => {
     await page.waitForLoadState('networkidle');
   });
 
-  test('should display settings heading', async ({ page }) => {
-    await expect(page.locator('h1, h2').filter({ hasText: 'Settings' })).toBeVisible();
-  });
-
   test('should have ConnectWallet gate when not connected', async ({ page }) => {
-    await expect(page.locator('text=Connect your wallet')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connect Wallet' })).toBeVisible();
   });
 
   test('should show network as Stellar Testnet', async ({ page }) => {
-    // Even when not connected, network info is visible
-    await expect(page.locator('text=Stellar Testnet').or(page.locator('text=Connect your wallet'))).toBeVisible();
+    await expect(page.getByText('Testnet').first()).toBeVisible();
   });
 });

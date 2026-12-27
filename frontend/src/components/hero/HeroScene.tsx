@@ -14,6 +14,7 @@ const NAV_LINKS = [
   { label: 'Features', href: '#features' },
   { label: 'How', href: '#how' },
   { label: 'Contracts', href: '#contracts' },
+  { label: 'Security', href: '/security' },
 ];
 
 export function HeroScene() {
@@ -82,7 +83,7 @@ export function HeroScene() {
           transition={{ duration: 0.6, delay: 0.1, ease: 'easeOut' }}
           className="text-center"
         >
-          <h1 className="font-mono text-[var(--text-hero)] font-black leading-none tracking-tighter text-white">
+          <h1 className="font-mono text-[length:var(--text-hero)] font-black leading-none tracking-tighter text-white">
             dMessage
           </h1>
           <div className="mx-auto mt-3 h-[3px] w-16 bg-[var(--accent)] sm:mt-4 sm:w-24" />
@@ -92,11 +93,11 @@ export function HeroScene() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.2 }}
-          className="max-w-xs text-center font-mono text-xs uppercase leading-relaxed tracking-[0.15em] text-[var(--text-muted)] sm:max-w-md sm:text-sm sm:tracking-[0.2em]"
+          className="max-w-xs text-center font-mono text-xs uppercase leading-relaxed tracking-[0.15em] text-white sm:max-w-md sm:text-sm sm:tracking-[0.2em]"
         >
-          Censorship-resistant messaging
+          Encrypted messages,
           <br />
-          you actually own
+          wallet to wallet
         </motion.p>
 
         {/* Primary CTA buttons — full size on all screens */}

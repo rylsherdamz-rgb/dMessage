@@ -1,78 +1,83 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Check, CheckCheck, File, Download, Loader2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Check, CheckCheck, File, Download, Loader2, LockOpen, KeyRound } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Avatar } from '@/components/ui/Avatar';
 import { useProfile } from '@/hooks/useProfile';
+import type { MessageData } from '@/hooks/useMessages';
+import { isCid, type FileRef } from '@/lib/crypto';
 import { relativeTime } from '@/lib/time';
-import { fetchPayload, getIpfsUrl } from '@/lib/ipfs';
-import type { MessagePayload } from '@/lib/ipfs';
+import { downloadBlob, fetchLegacyPayload, getIpfsUrl, resolveBody } from '@/lib/ipfs';
 
-const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp'];
+/**
+ * Image types safe to render. The type comes from this list, never from the
+ * sender, and SVG is excluded because it can carry script.
+ */
+const IMAGE_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+};
 
-function isImageFile(filename?: string): boolean {
-  if (!filename) return false;
-  const ext = filename.split('.').pop()?.toLowerCase();
-  return ext ? IMAGE_EXTENSIONS.includes(ext) : false;
+function imageType(filename?: string): string | undefined {
+  return IMAGE_TYPES[filename?.split('.').pop()?.toLowerCase() ?? ''];
 }
 
 interface MessageBubbleProps {
-  timestamp: number;
-  content: string;
+  message: MessageData;
   isOwn: boolean;
   index: number;
-  senderAddress: string;
-  read?: boolean;
 }
 
-export function MessageBubble({
-  timestamp,
-  content,
-  isOwn,
-  index,
-  senderAddress,
-  read,
-}: MessageBubbleProps) {
-  const { data: senderProfile } = useProfile(senderAddress);
+export function MessageBubble({ message, isOwn, index }: MessageBubbleProps) {
+  const { sender, timestamp, read, state } = message;
+  const { data: senderProfile } = useProfile(sender);
   const displayName = senderProfile?.username
     ? `@${senderProfile.username}`
-    : `${senderAddress.slice(0, 6)}…`;
+    : `${sender.slice(0, 6)}…`;
 
-  const isCid = content.startsWith('Qm') || content.startsWith('bafy');
-  const [payload, setPayload] = useState<MessagePayload | null>(null);
-  const [loadingPayload, setLoadingPayload] = useState(!!isCid);
-  const [payloadError, setPayloadError] = useState(false);
+  // Long messages and attachments live on IPFS behind an encrypted pointer.
+  const pointer = message.body?.p;
+  const resolved = useQuery({
+    queryKey: ['message-body', pointer?.c],
+    enabled: !!pointer,
+    queryFn: () => resolveBody(pointer!),
+    staleTime: Infinity,
+  });
+  const body = pointer ? resolved.data : message.body;
 
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect */
-    if (!isCid) return;
-    let cancelled = false;
-    setPayloadError(false);
-    fetchPayload(content).then((p) => {
-      if (cancelled) return;
-      if (p) { setPayload(p); setLoadingPayload(false); }
-      else { setPayloadError(true); setLoadingPayload(false); }
-    });
-    return () => { cancelled = true; };
-  }, [content, isCid]);
+  // Messages from before encryption shipped may be a bare CID of public JSON.
+  const legacyCid = state === 'plain' && isCid(message.content) ? message.content : null;
+  const legacy = useQuery({
+    queryKey: ['legacy-payload', legacyCid],
+    enabled: !!legacyCid,
+    queryFn: () => fetchLegacyPayload(legacyCid!),
+    staleTime: Infinity,
+  });
 
-  const displayText = payload?.t ?? (isCid ? '' : content);
-
+  const loading = (!!pointer && resolved.isPending) || (!!legacyCid && legacy.isPending);
+  const failed = (!!pointer && resolved.isError) || (!!legacyCid && legacy.isError);
+  const text = state === 'plain' ? (legacyCid ? legacy.data?.t : message.content) : body?.t;
   const timeStr = relativeTime(timestamp);
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.15, delay: index * 0.02 }}
+      transition={{ duration: 0.15, delay: Math.min(index, 10) * 0.02 }}
       className={`flex max-w-[88%] items-end gap-1.5 sm:max-w-[75%] sm:gap-2 ${
-        isOwn ? 'flex-row-reverse self-end' : 'self-start'
+        isOwn ? 'ml-auto flex-row-reverse' : 'mr-auto'
       }`}
-      role="log"
+      role="article"
       aria-label={`Message from ${displayName}, ${timeStr}${read ? ', read' : ''}`}
     >
-      {!isOwn && <Avatar seed={senderAddress} size={24} className="mb-5 sm:h-7 sm:w-7" />}
+      {!isOwn && <Avatar seed={sender} size={24} className="mb-5 sm:h-7 sm:w-7" />}
       <div className="min-w-0">
         {!isOwn && (
           <p className="mb-1 ml-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -86,67 +91,115 @@ export function MessageBubble({
               : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text)]'
           }`}
         >
-          {loadingPayload && (
+          {loading && (
             <Loader2 className="h-4 w-4 animate-spin text-[var(--text-faint)]" strokeWidth={2} />
           )}
-          {payloadError && (
-            <p className="font-mono text-[11px] italic text-[var(--text-faint)] sm:text-xs">Failed to load message</p>
+          {failed && (
+            <p className="font-mono text-[11px] italic text-[var(--text-faint)] sm:text-xs">
+              Failed to load message
+            </p>
           )}
-          {!loadingPayload && displayText && (
-            <p className="font-mono text-xs leading-relaxed break-words sm:text-sm">{displayText}</p>
+          {state === 'locked' && (
+            <p className="flex items-center gap-2 font-mono text-[11px] italic text-[var(--text-muted)] sm:text-xs">
+              <KeyRound className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden />
+              Can&apos;t decrypt: no matching key on this device
+            </p>
           )}
-          {!loadingPayload && payload?.f && (
-            <div className={`${displayText ? 'mt-2' : ''}`}>
-              {isImageFile(payload.n) ? (
-                <a
-                  href={getIpfsUrl(payload.f)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="group relative block overflow-hidden border border-[var(--border)]"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element -- IPFS-hosted remote image */}
-                  <img
-                    src={getIpfsUrl(payload.f)}
-                    alt={payload.n ?? 'Image'}
-                    className="max-h-48 w-full object-cover transition-opacity group-hover:opacity-90 sm:max-h-64"
-                    loading="lazy"
-                  />
-                  <div className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[9px] text-white sm:text-[10px]">
-                    <Download className="h-3 w-3" strokeWidth={2} />
-                    <span className="hidden sm:inline">{payload.n}</span>
-                  </div>
-                </a>
-              ) : (
-                <div className="flex items-center gap-2 sm:gap-3">
-                  <File className="h-6 w-6 shrink-0 sm:h-8 sm:w-8" strokeWidth={1.5} />
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-xs font-bold sm:text-sm">{payload.n ?? payload.f.slice(0, 12)}</p>
-                    <a
-                      href={getIpfsUrl(payload.f)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider underline underline-offset-2 sm:mt-1"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Download className="h-3 w-3" strokeWidth={2} />
-                      Download
-                    </a>
-                  </div>
-                </div>
-              )}
+          {text && (
+            <p className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words sm:text-sm">
+              {text}
+            </p>
+          )}
+          {body?.f && (
+            <div className={text ? 'mt-2' : ''}>
+              <Attachment file={body.f} />
             </div>
           )}
-        </div>
-        <div className={`mt-1 flex items-center gap-1 font-mono text-[10px] text-[var(--text-faint)] ${isOwn ? 'justify-end' : 'justify-start'}`}>
-          <span>{relativeTime(timestamp)}</span>
-          {isOwn && (
-            read
-              ? <CheckCheck className="h-3 w-3 text-[var(--accent)]" strokeWidth={2} />
-              : <Check className="h-3 w-3 text-[var(--text-faint)]" strokeWidth={2} />
+          {legacy.data?.f && (
+            <a
+              href={getIpfsUrl(legacy.data.f)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] font-bold underline underline-offset-2"
+            >
+              <Download className="h-3 w-3" strokeWidth={2} aria-hidden />
+              {legacy.data.n ?? 'Attachment'}
+            </a>
           )}
+        </div>
+        <div
+          className={`mt-1 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-faint)] ${isOwn ? 'justify-end' : 'justify-start'}`}
+        >
+          {state === 'plain' && (
+            <span
+              className="flex items-center gap-1 text-[var(--amber)]"
+              title="Sent without encryption. Anyone can read it on the public blockchain."
+            >
+              <LockOpen className="h-3 w-3" strokeWidth={2} aria-hidden />
+              Not encrypted
+            </span>
+          )}
+          <span>{timeStr}</span>
+          {isOwn &&
+            (read ? (
+              <CheckCheck className="h-3 w-3 text-[var(--accent)]" strokeWidth={2} />
+            ) : (
+              <Check className="h-3 w-3 text-[var(--text-faint)]" strokeWidth={2} />
+            ))}
         </div>
       </div>
     </motion.div>
+  );
+}
+
+/** Downloads and decrypts an attachment locally. Images load on their own. */
+function Attachment({ file }: { file: FileRef }) {
+  const type = imageType(file.n);
+  const [requested, setRequested] = useState(!!type);
+  const { data, isError, isFetching, refetch } = useQuery({
+    queryKey: ['attachment', file.c],
+    enabled: requested,
+    queryFn: async () =>
+      new Blob([await downloadBlob(file)], { type: type ?? 'application/octet-stream' }),
+    staleTime: Infinity,
+  });
+
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!data) return;
+    const next = URL.createObjectURL(data);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- object URL lifecycle
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [data]);
+
+  const label = 'font-mono text-[10px] font-bold uppercase tracking-wider underline underline-offset-2';
+
+  // `download` matters: opening a blob: URL would run it as a page on this origin.
+  return (
+    <div className="flex flex-col gap-2">
+      {url && type && (
+        // eslint-disable-next-line @next/next/no-img-element -- locally decrypted blob
+        <img src={url} alt={file.n} className="max-h-48 w-full object-contain sm:max-h-64" />
+      )}
+      <div className="flex items-center gap-2">
+        <File className="h-5 w-5 shrink-0" strokeWidth={1.5} aria-hidden />
+        <span className="min-w-0 truncate font-mono text-xs">{file.n}</span>
+        {isFetching ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-label="Decrypting" />
+        ) : url ? (
+          <a href={url} download={file.n} className={label}>
+            Save
+          </a>
+        ) : (
+          <button
+            onClick={() => (requested ? void refetch() : setRequested(true))}
+            className={label}
+          >
+            {isError ? 'Retry' : 'Decrypt'}
+          </button>
+        )}
+      </div>
+    </div>
   );
 }

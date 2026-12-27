@@ -12,7 +12,7 @@
  *
  * State is in-memory: it is best-effort and resets on redeploy / cold start, and
  * is NOT shared across multiple serverless instances. For a multi-instance
- * production deployment, back `recordSpend`/counters with a shared store
+ * production deployment, back `reserve`/`release` with a shared store
  * (e.g. Vercel KV / Upstash Redis) — the function boundaries here are designed to
  * make that swap straightforward.
  */
@@ -85,11 +85,23 @@ export interface GuardDecision {
 }
 
 /**
- * Checks whether a sponsored transaction is allowed *without* mutating counters.
- * Call this before submitting. On success, call {@link recordSpend} after the
- * transaction is submitted (a submitted-but-failed Soroban tx still costs fees).
+ * Checks a sponsored transaction against every limit and, if allowed, counts it
+ * immediately. Check and count happen in one synchronous step, so concurrent
+ * requests cannot all pass the same check and overshoot the cap. Call
+ * {@link release} if the network rejects the transaction before inclusion.
  */
-export function precheck({ caller, method, feeStroops }: GuardInput): GuardDecision {
+export function reserve(input: GuardInput): GuardDecision {
+  const decision = check(input);
+  if (decision.ok) apply(input, 1);
+  return decision;
+}
+
+/** Returns a reservation whose transaction was never charged. */
+export function release(input: GuardInput): void {
+  apply(input, -1);
+}
+
+function check({ caller, method, feeStroops }: GuardInput): GuardDecision {
   const limits = getLimits();
   const s = currentState();
 
@@ -134,18 +146,13 @@ export function precheck({ caller, method, feeStroops }: GuardInput): GuardDecis
   return { ok: true };
 }
 
-/**
- * Records a submitted transaction's spend + action counts. Call this only after
- * the network has accepted the transaction for inclusion (status !== ERROR),
- * because a submitted transaction is charged even if the Soroban call fails.
- */
-export function recordSpend({ caller, method, feeStroops }: GuardInput): void {
+function apply({ caller, method, feeStroops }: GuardInput, sign: 1 | -1): void {
   const s = currentState();
-  s.totalFeeStroops += Math.max(0, feeStroops);
-  s.actionsByAddress.set(caller, (s.actionsByAddress.get(caller) ?? 0) + 1);
-  if (method.startsWith('register_user')) {
-    s.registrationsByAddress.set(caller, (s.registrationsByAddress.get(caller) ?? 0) + 1);
-  }
+  const bump = (m: Map<string, number>) =>
+    m.set(caller, Math.max(0, (m.get(caller) ?? 0) + sign));
+  s.totalFeeStroops = Math.max(0, s.totalFeeStroops + sign * feeStroops);
+  bump(s.actionsByAddress);
+  if (method.startsWith('register_user')) bump(s.registrationsByAddress);
 }
 
 /** Diagnostics for the GET endpoint (no secrets). */

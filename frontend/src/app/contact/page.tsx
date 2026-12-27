@@ -1,10 +1,12 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { AdSense } from '@/components/ads/AdSense';
 import { ContactForm } from '@/components/landing/ContactForm';
+import { SiteHeader } from '@/components/marketing/SiteHeader';
 import { Footer } from '@/components/landing/Footer';
 
 export const metadata: Metadata = {
-  title: 'Contact Us — dMessage',
+  title: 'Contact us',
+  alternates: { canonical: '/contact' },
   description:
     'Get in touch with the dMessage team. Submit a bug report, feature request, partnership enquiry, or general question.',
   keywords: [
@@ -26,36 +28,8 @@ export const metadata: Metadata = {
 export default function ContactPage() {
   return (
     <main id="main-content" className="flex flex-col">
-      {/* ── Minimal top nav ── */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b-2 border-[var(--border-strong)] bg-[var(--bg)]/90 px-6 py-3 backdrop-blur-md">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="h-5 w-5 bg-[var(--accent)]" />
-          <span className="font-mono text-base font-black tracking-tight text-[var(--text)]">
-            dMessage
-          </span>
-        </Link>
-        <nav className="flex items-center gap-5" aria-label="Site navigation">
-          <Link
-            href="/about"
-            className="font-mono text-xs uppercase tracking-[0.2em] text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
-          >
-            About
-          </Link>
-          <Link
-            href="/contact"
-            className="font-mono text-xs uppercase tracking-[0.2em] text-[var(--accent)]"
-            aria-current="page"
-          >
-            Contact
-          </Link>
-          <Link
-            href="/dashboard"
-            className="font-mono text-xs uppercase tracking-[0.2em] text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
-          >
-            App
-          </Link>
-        </nav>
-      </header>
+      <AdSense />
+      <SiteHeader current="/contact" />
 
       {/* ── Main content ── */}
       <ContactForm />
@@ -73,7 +47,7 @@ export default function ContactPage() {
             },
             {
               q: 'Where should I report security vulnerabilities?',
-              a: 'Please do not report security issues publicly. Follow our responsible-disclosure policy on GitHub and email the maintainers directly.',
+              a: 'Please do not report security issues publicly. Use this form with the topic “Security report”. SECURITY.md on GitHub explains what to include.',
             },
             {
               q: 'Can I contribute to dMessage?',
@@ -85,11 +59,11 @@ export default function ContactPage() {
             },
             {
               q: 'Can I use dMessage on mainnet?',
-              a: 'Yes — the gasless contracts are deployed on Stellar Mainnet. Connect Freighter set to mainnet to use them.',
+              a: 'Not in this app. It runs on Stellar testnet only, so set your wallet to testnet before connecting.',
             },
             {
               q: 'Where are my messages stored?',
-              a: 'Encrypted message content is stored on IPFS; only cryptographic hashes and inbox metadata touch the Soroban blockchain. Nothing is on our servers — there are none.',
+              a: 'Short messages are stored encrypted on the Stellar blockchain. Attachments and long messages are stored encrypted on IPFS. We keep no message database.',
             },
           ].map((faq, i) => (
             <div

@@ -1,15 +1,16 @@
 import type { Metadata, Viewport } from "next";
-import Script from "next/script";
 import { Geist_Mono } from "next/font/google";
-import { Analytics } from "@vercel/analytics/react";
 import "./globals.css";
 
 import { Providers } from "@/lib/providers";
 import { ThemeProvider } from "@/lib/theme";
-import { ClientWalletProvider } from "@/components/wallet/ClientWalletProvider";
+import { WalletProvider } from "@/components/wallet/WalletProvider";
 import { UsernamePrompt } from "@/components/wallet/UsernamePrompt";
 import { UnreadTitle } from "@/components/UnreadTitle";
 import { RegisterSW } from "@/components/RegisterSW";
+import { PrivateAnalytics } from "@/components/PrivateAnalytics";
+import { AdGuard } from "@/components/ads/AdGuard";
+import { SITE_URL } from "@/lib/site";
 
 const geistMono = Geist_Mono({
   subsets: ["latin"],
@@ -17,33 +18,34 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
+const TITLE = "dMessage — Encrypted Wallet-to-Wallet Messaging on Stellar";
+const DESCRIPTION =
+  "Private, end-to-end encrypted messaging between Stellar wallets. No phone number, no email, open source. Free to use on testnet.";
+
 export const metadata: Metadata = {
-  title: "dMessage — Decentralized Messaging on Stellar",
-  description:
-    "Censorship-resistant, end-to-end encrypted messaging built on Stellar Soroban. Own your conversations.",
+  metadataBase: new URL(SITE_URL),
+  title: { default: TITLE, template: "%s — dMessage" },
+  description: DESCRIPTION,
+  applicationName: "dMessage",
   keywords: [
-    "decentralized",
-    "messaging",
-    "stellar",
-    "soroban",
-    "e2ee",
-    "web3",
-    "crypto",
+    "encrypted messaging",
+    "wallet to wallet messaging",
+    "Stellar messaging app",
+    "Soroban dApp",
+    "web3 messenger",
+    "private chat without phone number",
+    "open source messenger",
   ],
   openGraph: {
-    title: "dMessage — Decentralized Messaging on Stellar",
-    description:
-      "Censorship-resistant, end-to-end encrypted messaging built on Stellar Soroban.",
+    title: TITLE,
+    description: DESCRIPTION,
+    siteName: "dMessage",
     type: "website",
+    locale: "en_US",
   },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
   manifest: "/manifest.json",
-  icons: [
-    {
-      rel: "icon",
-      url: "/icon.svg",
-      type: "image/svg+xml",
-    },
-  ],
+  icons: [{ rel: "icon", url: "/icon.svg", type: "image/svg+xml" }],
 };
 
 export const viewport: Viewport = {
@@ -64,15 +66,6 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="relative min-h-full flex flex-col font-sans bg-bg text-foreground">
-        
-        {/* Google AdSense */}
-        <Script
-          async
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9036167200642924"
-          crossOrigin="anonymous"
-          strategy="afterInteractive"
-        />
-
         {/* Skip to content */}
         <a
           href="#main-content"
@@ -107,18 +100,19 @@ export default function RootLayout({
 
         <ThemeProvider>
           <Providers>
-            <ClientWalletProvider>
+            <WalletProvider>
               <UnreadTitle />
               <RegisterSW />
+              <AdGuard />
 
               {children}
 
               <UsernamePrompt />
-            </ClientWalletProvider>
+            </WalletProvider>
           </Providers>
         </ThemeProvider>
 
-        <Analytics />
+        <PrivateAnalytics />
       </body>
     </html>
   );

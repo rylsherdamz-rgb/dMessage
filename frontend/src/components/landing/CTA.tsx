@@ -19,14 +19,14 @@ export function CTA() {
           </span>
         </div>
 
-        <h2 className="font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight sm:text-[3.25rem]">
+        <h2 className="font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight sm:text-[3.25rem]">
           Take back your
           <br />
           <span className="text-glow text-[var(--accent)]">conversations.</span>
         </h2>
 
         <p className="mx-auto mt-6 max-w-md font-mono text-sm leading-relaxed text-[var(--text-muted)]">
-          No accounts. No servers. No surveillance. Just your wallet and the people
+          No phone number, no email, no password. Just your wallet and the people
           you choose to talk to.
         </p>
 

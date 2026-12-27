@@ -1,9 +1,45 @@
 'use client';
 
 import { CONTRACT_IDS } from './stellar';
-import { arg } from './soroban';
+import { arg, readContract } from './soroban';
+import { toB64, fromB64 } from './crypto';
 import { writeMaybeSponsored, type AuthEntrySigner } from './gasless';
-import { ensurePublicKeyBytes } from './keystore';
+import { adoptLegacyKey, createAndStoreKeyPair, findKey, getKeyring } from './keystore';
+
+export interface UserProfile {
+  username: string;
+  /** base64 SPKI. */
+  encryptionPubkey: string;
+  metadataIpfs: Uint8Array;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface RawProfile {
+  username: string;
+  encryption_pubkey: Uint8Array | number[];
+  metadata_ipfs: Uint8Array | number[];
+  created_at: bigint | number;
+  updated_at: bigint | number;
+}
+
+/** Returns `null` when the address has never registered; throws if the read fails. */
+export async function readProfile(address: string): Promise<UserProfile | null> {
+  const raw = await readContract<RawProfile>(
+    CONTRACT_IDS.userRegistry,
+    'get_user',
+    [arg.address(address)],
+    address,
+  );
+  if (!raw) return null;
+  return {
+    username: raw.username,
+    encryptionPubkey: toB64(new Uint8Array(raw.encryption_pubkey)),
+    metadataIpfs: new Uint8Array(raw.metadata_ipfs),
+    createdAt: Number(raw.created_at),
+    updatedAt: Number(raw.updated_at),
+  };
+}
 
 export interface UsernameValidation {
   ok: boolean;
@@ -33,26 +69,9 @@ export function validateUsername(raw: string): UsernameValidation {
 }
 
 /**
- * Best-effort availability check.
- *
- * NOTE: the current UserRegistry contract is keyed by ADDRESS and has no
- * username -> address index, so global uniqueness cannot be enforced
- * on-chain yet (tracked as future scope). This validates format and is the
- * single seam to later back with a real on-chain/indexer lookup.
- */
-export async function checkUsernameAvailable(
-  raw: string,
-): Promise<{ available: boolean; reason?: string }> {
-  const v = validateUsername(raw);
-  if (!v.ok) return { available: false, reason: v.reason };
-  await new Promise((r) => setTimeout(r, 250));
-  return { available: true };
-}
-
-/**
  * Registers (or updates) the connected user's profile on the UserRegistry
- * contract: publishes the chosen username and the device's encryption public
- * key.
+ * contract: publishes the chosen username and an encryption public key. Pass
+ * `rotateKey` to generate and publish a new key in the same transaction.
  *
  * Uses the gasless / fee-sponsored path when a relayer is configured (the
  * sponsor pays the fee and the user signs only their Soroban auth entry), and
@@ -63,12 +82,21 @@ export async function registerUser(
   username: string,
   signTransaction: (xdr: string) => Promise<string>,
   signAuthEntry: AuthEntrySigner,
+  { rotateKey = false }: { rotateKey?: boolean } = {},
 ) {
   if (!CONTRACT_IDS.userRegistry) {
     throw new Error('UserRegistry contract id is not configured');
   }
 
-  const pubkeyBytes = await ensurePublicKeyBytes();
+  const current = await readProfile(address);
+  if (current) adoptLegacyKey(address, current.encryptionPubkey);
+
+  // Keep the published key when this device holds it. Otherwise publish this
+  // device's newest key, creating one if needed.
+  const published = current ? findKey(address, current.encryptionPubkey) : null;
+  const pair = rotateKey
+    ? await createAndStoreKeyPair(address)
+    : (published ?? getKeyring(address)[0] ?? (await createAndStoreKeyPair(address)));
 
   return writeMaybeSponsored(
     CONTRACT_IDS.userRegistry,
@@ -76,8 +104,8 @@ export async function registerUser(
     [
       arg.address(address),
       arg.string(username),
-      arg.bytes(pubkeyBytes),
-      arg.bytes(new Uint8Array()), // metadata_ipfs: empty Bytes
+      arg.bytes(fromB64(pair.pub)),
+      arg.bytes(current?.metadataIpfs ?? new Uint8Array()),
     ],
     address,
     signTransaction,

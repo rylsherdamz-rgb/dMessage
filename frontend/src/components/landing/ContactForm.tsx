@@ -9,6 +9,7 @@ type Status = 'idle' | 'loading' | 'success' | 'error';
 const TOPICS = [
   'General enquiry',
   'Bug report',
+  'Security report',
   'Feature request',
   'Privacy / data concern',
   'Press / media',
@@ -32,6 +33,7 @@ export function ContactForm() {
       email: (data.get('email') as string).trim(),
       topic: data.get('topic') as string,
       message: (data.get('message') as string).trim(),
+      website: data.get('website') as string,
     };
 
     try {
@@ -67,7 +69,7 @@ export function ContactForm() {
                   Contact us
                 </span>
               </div>
-              <h1 className="mt-5 font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
+              <h1 className="mt-5 font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
                 Get in touch.
                 <br />
                 <span className="text-stroke-accent">We read every message.</span>
@@ -101,8 +103,8 @@ export function ContactForm() {
                   },
                   {
                     label: 'Security vulnerabilities',
-                    value: 'Email maintainers (see security policy)',
-                    href: 'https://github.com/rylsherdamz-rgb/dMessage/security',
+                    value: 'Security policy',
+                    href: 'https://github.com/rylsherdamz-rgb/dMessage/blob/master/SECURITY.md',
                     accent: 'var(--amber)',
                   },
                 ].map((row) => (
@@ -248,6 +250,16 @@ export function ContactForm() {
                     className="resize-y border-2 border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-3 font-mono text-sm text-[var(--text)] placeholder:text-[var(--text-faint)] outline-none transition-colors focus:border-[var(--accent)]"
                   />
                 </div>
+
+                {/* Honeypot: people never see it, bots fill it in */}
+                <input
+                  name="website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden
+                  className="hidden"
+                />
 
                 {/* Error banner */}
                 {status === 'error' && (
