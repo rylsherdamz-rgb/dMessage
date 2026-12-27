@@ -51,7 +51,7 @@ export default function SecurityPage() {
         <ul>
           <li>
             <strong>No forward secrecy.</strong> If someone obtains your private key, they can read
-            past messages sent to that key, not only future ones.
+            past messages sent to or from it, not only future ones.
           </li>
           <li>
             <strong>Keys live in browser storage.</strong> Malware or a malicious extension on your

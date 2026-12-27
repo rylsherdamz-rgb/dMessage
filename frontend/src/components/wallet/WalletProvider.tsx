@@ -53,6 +53,18 @@ function loadKit(): Promise<Kit> {
   return kitPromise;
 }
 
+const FREIGHTER = 'freighter';
+
+/** Address of the remembered wallet, unless it is Freighter (which has its own sync). */
+async function otherWalletAddress(kit: Kit): Promise<string | null> {
+  try {
+    if (kit.selectedModule.productId === FREIGHTER) return null;
+    return (await kit.getAddress()).address;
+  } catch {
+    return null; // nothing remembered
+  }
+}
+
 interface WalletContext {
   address: string | null;
   publicKey: string | null;
@@ -88,6 +100,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [isConnecting, setIsConnecting] = useState(false);
   const watcher = useRef<WatchWalletChanges | null>(null);
 
+  // True while a wallet other than Freighter is connected. Freighter's own state
+  // must not replace it, or the address shown would not be the one that signs.
+  const otherWallet = useRef(false);
+
   // Original Freighter sync + WatchWalletChanges (proven working)
   const sync = useCallback(async () => {
     try {
@@ -104,35 +120,49 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Preload the multi-wallet modal so the first click opens it immediately.
-    loadKit().catch(() => {});
-
-    // Original Freighter auto-detect
-    (async () => {
-      await sync();
-    })();
+    let cancelled = false;
     const w = new WatchWalletChanges(3000);
     watcher.current = w;
-    w.watch(({ address: addr, error }) => {
-      if (error) {
-        setAddress(null);
-      } else {
-        setAddress(addr || null);
+    (async () => {
+      // The kit remembers the last wallet across page loads. This also preloads
+      // the modal, so the first click opens it immediately.
+      const remembered = await loadKit().then(otherWalletAddress).catch(() => null);
+      if (cancelled) return;
+      if (remembered) {
+        otherWallet.current = true;
+        setAddress(remembered);
+      } else if (!otherWallet.current) {
+        await sync(); // Freighter auto-detect
+        if (cancelled) return;
       }
-    });
-    return () => w.stop();
+      w.watch(({ address: addr, error }) => {
+        if (otherWallet.current) return;
+        if (error) {
+          setAddress(null);
+        } else {
+          setAddress(addr || null);
+        }
+      });
+    })();
+    return () => {
+      cancelled = true;
+      w.stop();
+    };
   }, [sync]);
 
   const connect = useCallback(async () => {
     setIsConnecting(true);
     try {
       // Try Stellar Wallet Kit auth modal first (multi-wallet)
-      const { address: addr } = await (await loadKit()).authModal();
+      const kit = await loadKit();
+      const { address: addr } = await kit.authModal();
+      otherWallet.current = kit.selectedModule.productId !== FREIGHTER;
       setAddress(addr);
     } catch {
       // Fallback: Freighter direct connect
       try {
         await requestAccess();
+        otherWallet.current = false;
         await sync();
       } catch {
         setAddress(null);
@@ -144,6 +174,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
   const disconnect = useCallback(() => {
     loadKit().then((kit) => kit.disconnect()).catch(() => {});
+    otherWallet.current = false;
     setAddress(null);
   }, []);
 
@@ -164,7 +195,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const signAuthEntry = useCallback(
     async (preimageXdrBase64: string): Promise<AuthEntrySignature> => {
       if (!address) throw new Error('Wallet not connected');
-        // Prefer the multi-wallet kit; fall back to Freighter directly.
+      // Prefer the multi-wallet kit; fall back to Freighter directly.
       try {
         const res = await (await loadKit()).signAuthEntry(preimageXdrBase64, {
           networkPassphrase: NETWORK,

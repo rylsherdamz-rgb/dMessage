@@ -1,8 +1,10 @@
 'use client';
 
 import { type ReactNode, useState, useEffect } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Menu, ArrowLeft } from 'lucide-react';
 import { Nav } from '@/components/layout/Nav';
+import { isStellarAddress } from '@/lib/site';
 import { ConversationSidebar } from './ConversationSidebar';
 
 export function ChatShell({
@@ -12,7 +14,9 @@ export function ChatShell({
   activeId?: string;
   children: ReactNode;
 }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // On phones the sidebar starts off-screen, but an invite link needs its form.
+  const invited = isStellarAddress(useSearchParams().get('new') ?? '');
+  const [sidebarOpen, setSidebarOpen] = useState(invited);
 
   // Close sidebar when activeId changes (navigation occurred)
   const [prevActiveId, setPrevActiveId] = useState(activeId);

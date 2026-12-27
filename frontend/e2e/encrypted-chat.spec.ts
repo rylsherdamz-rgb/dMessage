@@ -161,3 +161,74 @@ test('old plaintext messages are labelled, and new ones past 100 still show', as
   await expect(alice.page.getByText('newest message')).toBeVisible({ timeout: 15_000 });
   await expect(alice.page.getByText('Not encrypted').first()).toBeVisible();
 });
+
+test('a new peer key is noticed while the chat stays open', async ({ browser }) => {
+  const { chain, alice, bob } = await pair(browser);
+  await expect(composer(alice.page)).toBeEnabled();
+  await bob.page.goto('/settings');
+  await bob.page.getByRole('button', { name: 'Rotate key' }).click();
+  await expect(bob.page.getByText('New encryption key published')).toBeVisible();
+
+  // Before the next poll: the send itself must catch it.
+  await composer(alice.page).fill('for the new key only');
+  await alice.page.getByRole('button', { name: 'Send' }).click();
+  await expect(alice.page.getByText('is using a new encryption key')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(composer(alice.page)).toBeDisabled();
+  await expect(composer(alice.page)).toHaveValue('for the new key only');
+  expect(chain.inbox(bob.address)).toHaveLength(0);
+});
+
+test('renaming on a device without the key keeps the published key', async ({ browser }) => {
+  const chain = new MockChain();
+  const laptop = await user(browser, chain);
+  await register(laptop.page, 'alice');
+  const before = chain.profiles.get(laptop.address)!.encryption_pubkey;
+
+  const phone = await user(browser, chain, laptop.keypair);
+  await phone.page.goto('/settings');
+  const name = phone.page.getByRole('textbox').first();
+  await expect(name).toHaveValue('alice'); // loaded from the chain
+  await name.fill('alice_two');
+  await phone.page.getByRole('button', { name: 'Update' }).click();
+  await expect.poll(() => chain.profiles.get(laptop.address)!.username).toBe('alice_two');
+  expect(chain.profiles.get(laptop.address)!.encryption_pubkey.equals(before)).toBe(true);
+});
+
+test('messages older than the first read can be loaded', async ({ browser }) => {
+  const { chain, alice, bob } = await pair(browser);
+  const other = Keypair.random().publicKey();
+  chain.push(bob.address, alice.address, Buffer.from('from long ago'));
+  for (let i = 0; i < 260; i++) chain.push(other, alice.address, Buffer.from(`noise ${i}`));
+  await alice.page.reload();
+  await expect(alice.page.getByText('No recent messages')).toBeVisible();
+  await alice.page.getByRole('button', { name: 'Load older messages' }).click();
+  await expect(alice.page.getByText('from long ago')).toBeVisible();
+  await expect(alice.page.getByRole('button', { name: 'Load older messages' })).toBeHidden();
+});
+
+test('an invite link shows its form on a phone', async ({ browser }) => {
+  const chain = new MockChain();
+  const alice = await user(browser, chain);
+  await alice.page.setViewportSize({ width: 390, height: 800 });
+  await register(alice.page, 'alice');
+  const friend = Keypair.random().publicKey();
+  await alice.page.goto(`/dashboard?new=${friend}`);
+  await expect(alice.page.locator(`input[value="${friend}"]`)).toBeInViewport();
+});
+
+test('a wallet other than Freighter stays connected across page loads', async ({ browser }) => {
+  const chain = new MockChain();
+  const { page, context, address: freighter } = await user(browser, chain);
+  const xbull = Keypair.random().publicKey();
+  await context.addInitScript((address) => {
+    localStorage.setItem('@StellarWalletsKit/activeAddress', address);
+    localStorage.setItem('@StellarWalletsKit/selectedModuleId', 'xbull');
+  }, xbull);
+  await page.goto('/settings');
+  await expect(page.getByText(xbull.slice(0, 4)).first()).toBeVisible();
+  await page.waitForTimeout(3_500); // Freighter's watcher polls every 3 s
+  await expect(page.getByText(xbull.slice(0, 4)).first()).toBeVisible();
+  await expect(page.getByText(freighter)).toHaveCount(0);
+});

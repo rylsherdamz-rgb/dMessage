@@ -28,7 +28,7 @@ Only the latest version on `master` is supported.
 - **Ads share the origin.** AdSense runs on public pages (`/`, `/about`, `/contact`, `/security`, `/privacy`) and never in app routes, but those pages share browser storage with the app. Moving the app to its own subdomain would remove this risk.
 - **The app is served by a host.** Whoever controls the deployment could ship code that leaks keys.
 - **Trust on first use.** A malicious RPC endpoint could supply a false key on first contact. Comparing safety numbers detects this.
-- **Rate limits are per server instance.** The relayer's daily cap can be exceeded across several instances. Keep the sponsor account's balance low.
+- **Rate limits are per server instance.** The relayer's and the upload route's daily caps can be exceeded across several instances. Keep the sponsor account's balance low.
 - **Messages sent before December 2026 were not encrypted.** They remain publicly readable on-chain and are labelled in the app.
 - **No independent audit** of the contracts or the cryptography.
 

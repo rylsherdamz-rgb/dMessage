@@ -19,13 +19,20 @@ interface RawInboxMessage {
 }
 
 const PAGE_SIZE = 50;
-const MAX_PAGES = 4;
+/** Pages read by default, and added by each "load older". */
+export const INBOX_PAGES = 4;
+
+export interface Inbox {
+  messages: InboxMessage[];
+  /** Older messages exist beyond the pages that were read. */
+  hasOlder: boolean;
+}
 
 /**
  * Reads the newest messages of an inbox. The contract pages oldest-first, so
  * reading page 0 only would hide everything after the first page forever.
  */
-async function readInbox(owner: string, source: string): Promise<InboxMessage[]> {
+async function readInbox(owner: string, source: string, maxPages: number): Promise<Inbox> {
   const total =
     (await readContract<number>(
       CONTRACT_IDS.messages,
@@ -33,10 +40,10 @@ async function readInbox(owner: string, source: string): Promise<InboxMessage[]>
       [arg.address(owner)],
       source,
     )) ?? 0;
-  if (total === 0) return [];
+  if (total === 0) return { messages: [], hasOlder: false };
 
   const last = Math.floor((total - 1) / PAGE_SIZE);
-  const first = Math.max(0, last - MAX_PAGES + 1);
+  const first = Math.max(0, last - maxPages + 1);
   const pages = await Promise.all(
     Array.from({ length: last - first + 1 }, (_, i) =>
       readContract<RawInboxMessage[]>(
@@ -47,7 +54,7 @@ async function readInbox(owner: string, source: string): Promise<InboxMessage[]>
       ),
     ),
   );
-  return pages.flatMap((page) =>
+  const messages = pages.flatMap((page) =>
     (page ?? []).map((m) => ({
       sender: m.sender,
       content: new Uint8Array(m.content),
@@ -55,13 +62,19 @@ async function readInbox(owner: string, source: string): Promise<InboxMessage[]>
       read: m.read,
     })),
   );
+  return { messages, hasOlder: first > 0 };
 }
 
 /** Shared, briefly cached inbox read so the thread, badges and title don't each poll. */
-export function fetchInbox(client: QueryClient, owner: string, source: string) {
+export function fetchInbox(
+  client: QueryClient,
+  owner: string,
+  source: string,
+  maxPages = INBOX_PAGES,
+) {
   return client.fetchQuery({
-    queryKey: ['inbox', CONTRACT_IDS.messages, owner],
-    queryFn: () => readInbox(owner, source),
+    queryKey: ['inbox', CONTRACT_IDS.messages, owner, maxPages],
+    queryFn: () => readInbox(owner, source, maxPages),
     staleTime: 4_000,
   });
 }

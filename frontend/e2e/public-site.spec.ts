@@ -89,3 +89,21 @@ test('public pages are server-rendered, so crawlers see the content', async ({ r
     expect(await (await request.get(path)).text()).toContain(text);
   }
 });
+
+test('entering the app from a page without ads still gets the strict CSP', async ({ page }) => {
+  await page.goto('/no-such-page');
+  await page.evaluate("window.fromPublicPage = true");
+  // Client-side navigation, as a link on the page would do.
+  await page.evaluate("window.next.router.push('/dashboard')");
+  await expect(page).toHaveURL('/dashboard');
+  await page.waitForFunction('window.fromPublicPage === undefined');
+});
+
+test('the hero tagline is readable in light mode', async ({ page }) => {
+  await page.route(ADS, (r) => r.abort());
+  await page.addInitScript(() => localStorage.setItem('dmessage:theme', 'light'));
+  await page.goto('/');
+  const tagline = page.locator('p', { hasText: /^Encrypted messages/ }).first();
+  await expect(tagline).toBeVisible();
+  expect(await tagline.evaluate((el) => getComputedStyle(el).color)).not.toBe('rgb(255, 255, 255)');
+});

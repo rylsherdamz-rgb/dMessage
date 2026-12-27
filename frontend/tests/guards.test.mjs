@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { release, reserve, usageSnapshot } from '../src/lib/relay-guard.ts';
 import {
   clientIp,
+  createDailyBudget,
   createRateLimiter,
   escapeHtml,
   originAllowed,
@@ -36,6 +37,17 @@ test('rate limiter blocks over the limit and resets', () => {
   assert.ok(ok('a', 1000));
 });
 
+test('the daily upload budget is shared, refundable and resets', () => {
+  let limit = 10;
+  const take = createDailyBudget(() => limit);
+  assert.deepEqual([take(6, 0), take(6, 1), take(4, 2)], [true, false, true]);
+  take(-4, 3);
+  assert.ok(take(4, 4));
+  assert.ok(take(10, 86_400_000), 'next day');
+  limit = NaN;
+  assert.ok(!take(1, 2 * 86_400_000), 'a malformed limit refuses');
+});
+
 test('cross-site origins are rejected', () => {
   const host = 'app.test';
   assert.ok(originAllowed(req({ host, origin: 'https://app.test' })));
@@ -61,6 +73,7 @@ test('bodies over the limit are refused without a content-length', async () => {
     });
   assert.equal(await readBody(stream(), 100), null);
   assert.equal((await readBody(stream(), 120)).length, 120);
+  assert.equal(await readBody(new Response(stream().body), 100), null);
 });
 
 test('contact form HTML is escaped', () => {

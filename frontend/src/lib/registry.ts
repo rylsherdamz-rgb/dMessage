@@ -4,7 +4,7 @@ import { CONTRACT_IDS } from './stellar';
 import { arg, readContract } from './soroban';
 import { toB64, fromB64 } from './crypto';
 import { writeMaybeSponsored, type AuthEntrySigner } from './gasless';
-import { adoptLegacyKey, createAndStoreKeyPair, findKey, getKeyring } from './keystore';
+import { adoptLegacyKey, createAndStoreKeyPair, getKeyring } from './keystore';
 
 export interface UserProfile {
   username: string;
@@ -91,12 +91,14 @@ export async function registerUser(
   const current = await readProfile(address);
   if (current) adoptLegacyKey(address, current.encryptionPubkey);
 
-  // Keep the published key when this device holds it. Otherwise publish this
-  // device's newest key, creating one if needed.
-  const published = current ? findKey(address, current.encryptionPubkey) : null;
-  const pair = rotateKey
-    ? await createAndStoreKeyPair(address)
-    : (published ?? getKeyring(address)[0] ?? (await createAndStoreKeyPair(address)));
+  // The published key only ever changes on an explicit rotation. That includes a
+  // rename from a device that doesn't hold it: replacing it there would cut off
+  // the user's other device and trigger key warnings for every contact.
+  const pub =
+    current && !rotateKey
+      ? current.encryptionPubkey
+      : ((rotateKey ? undefined : getKeyring(address)[0]) ?? (await createAndStoreKeyPair(address)))
+          .pub;
 
   return writeMaybeSponsored(
     CONTRACT_IDS.userRegistry,
@@ -104,7 +106,7 @@ export async function registerUser(
     [
       arg.address(address),
       arg.string(username),
-      arg.bytes(fromB64(pair.pub)),
+      arg.bytes(fromB64(pub)),
       arg.bytes(current?.metadataIpfs ?? new Uint8Array()),
     ],
     address,

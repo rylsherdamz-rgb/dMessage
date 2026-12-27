@@ -43,7 +43,7 @@ export function HeroScene() {
       >
         <Link href="/" className="flex items-center gap-2 sm:gap-3">
           <div className="h-4 w-4 animate-pulse-glow bg-[var(--accent)] sm:h-5 sm:w-5" />
-          <span className="font-mono text-base font-black tracking-tight text-white sm:text-lg">dMessage</span>
+          <span className="font-mono text-base font-black tracking-tight text-[var(--text)] sm:text-lg">dMessage</span>
         </Link>
 
         <div className="hidden items-center gap-7 md:flex">
@@ -83,7 +83,7 @@ export function HeroScene() {
           transition={{ duration: 0.6, delay: 0.1, ease: 'easeOut' }}
           className="text-center"
         >
-          <h1 className="font-mono text-[length:var(--text-hero)] font-black leading-none tracking-tighter text-white">
+          <h1 className="font-mono text-[length:var(--text-hero)] font-black leading-none tracking-tighter text-[var(--text)]">
             dMessage
           </h1>
           <div className="mx-auto mt-3 h-[3px] w-16 bg-[var(--accent)] sm:mt-4 sm:w-24" />
@@ -93,7 +93,7 @@ export function HeroScene() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.6, delay: 0.2 }}
-          className="max-w-xs text-center font-mono text-xs uppercase leading-relaxed tracking-[0.15em] text-white sm:max-w-md sm:text-sm sm:tracking-[0.2em]"
+          className="max-w-xs text-center font-mono text-xs uppercase leading-relaxed tracking-[0.15em] text-[var(--text)] sm:max-w-md sm:text-sm sm:tracking-[0.2em]"
         >
           Encrypted messages,
           <br />

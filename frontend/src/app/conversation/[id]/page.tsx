@@ -25,7 +25,7 @@ import { arg } from '@/lib/soroban';
 import { waitForSponsoredTransaction, writeMaybeSponsored } from '@/lib/gasless';
 import type { MessageBody } from '@/lib/crypto';
 import { compactBody, uploadFile } from '@/lib/ipfs';
-import { markSeen } from '@/lib/inbox';
+import { INBOX_PAGES, markSeen } from '@/lib/inbox';
 import { isStellarAddress } from '@/lib/site';
 
 export default function ConversationPage() {
@@ -58,7 +58,14 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
   const { address, isConnected, signTransaction, signAuthEntry } = useWallet();
   const queryClient = useQueryClient();
   const { hide } = useArchive();
-  const { data: messages, isLoading, isError: loadFailed } = useMessages(peerAddress);
+  const [pages, setPages] = useState(INBOX_PAGES);
+  const {
+    data: thread,
+    isLoading,
+    isError: loadFailed,
+    isPlaceholderData: loadingOlder,
+  } = useMessages(peerAddress, pages);
+  const messages = thread?.messages;
   const channel = useSecureChannel(peerAddress);
   const [showSafety, setShowSafety] = useState(false);
   const { data: peerProfile } = useProfile(peerAddress);
@@ -111,10 +118,16 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
 
   // Rows are measured as they render, so jump by index: the container's
   // scrollHeight is only an estimate until then.
-  const messageCount = messages?.length ?? 0;
+  // Keyed on the newest message, so loading older ones doesn't jump back down.
+  const newest = messages?.at(-1);
+  const newestId = newest && `${newest.timestamp}|${newest.sender}|${newest.content}`;
+  const lastIndex = useRef(0);
   useEffect(() => {
-    if (messageCount > 0) virtualizer.scrollToIndex(messageCount - 1, { align: 'end' });
-  }, [messageCount, virtualizer]);
+    lastIndex.current = (messages?.length ?? 0) - 1;
+  }, [messages]);
+  useEffect(() => {
+    if (newestId) virtualizer.scrollToIndex(lastIndex.current, { align: 'end' });
+  }, [newestId, virtualizer]);
 
   useEffect(() => {
     if (!sendError) return;
@@ -206,7 +219,7 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
     } catch (err) {
       console.error('[ConversationPage] send failed:', err);
       setSendError(
-        err instanceof Error && /too large|upload|configured/i.test(err.message)
+        err instanceof Error && /too large|upload|configured|key just changed/i.test(err.message)
           ? err.message
           : 'Transaction failed — check your wallet and try again',
       );
@@ -378,12 +391,23 @@ function Conversation({ peerAddress }: { peerAddress: string }) {
               Couldn&apos;t load messages from the network. Retrying…
             </p>
           )}
+          {thread?.hasOlder && !searchQuery.trim() && (
+            <button
+              onClick={() => setPages((p) => p + INBOX_PAGES)}
+              disabled={loadingOlder}
+              className="mx-auto shrink-0 border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-2 font-mono text-xs text-[var(--text)] hover:border-[var(--accent)] disabled:opacity-40"
+            >
+              {loadingOlder ? 'Loading…' : 'Load older messages'}
+            </button>
+          )}
           {!isLoading && messages?.length === 0 && (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 sm:px-6">
               <Avatar seed={peerAddress} size={64} />
               <PeerProfile address={peerAddress} />
               <p className="font-mono text-xs text-[var(--text-muted)]">
-                This conversation is empty — send the first message
+                {thread?.hasOlder
+                  ? 'No recent messages in this conversation'
+                  : 'This conversation is empty — send the first message'}
               </p>
             </div>
           )}

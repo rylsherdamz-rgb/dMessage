@@ -33,6 +33,26 @@ export function createRateLimiter(limit: number, windowMs: number) {
   };
 }
 
+/**
+ * Total allowance per UTC day across all callers. `take` returns `false` when
+ * `amount` no longer fits; a negative amount gives an unused share back.
+ */
+export function createDailyBudget(limit: () => number) {
+  let day = -1;
+  let used = 0;
+  return (amount: number, now = Date.now()): boolean => {
+    const today = Math.floor(now / 86_400_000);
+    if (today !== day) {
+      day = today;
+      used = 0;
+    }
+    // Written so that a malformed limit (NaN) refuses instead of allowing all.
+    if (!(used + amount <= limit())) return false;
+    used = Math.max(0, used + amount);
+    return true;
+  };
+}
+
 /** Client IP. Vercel overwrites these headers, so clients can't spoof them there. */
 export function clientIp(req: Request): string {
   return (
@@ -61,13 +81,13 @@ export function originAllowed(req: Request, allowlist?: string): boolean {
   }
 }
 
-/** Reads a body without buffering more than `maxBytes`; `null` if it is larger. */
+/** Reads a request or response body without buffering more than `maxBytes`; `null` if it is larger. */
 export async function readBody(
-  req: Request,
+  { headers, body }: Pick<Request | Response, 'headers' | 'body'>,
   maxBytes: number,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
-  if (Number(req.headers.get('content-length') ?? 0) > maxBytes) return null;
-  const reader = req.body?.getReader();
+  if (Number(headers.get('content-length') ?? 0) > maxBytes) return null;
+  const reader = body?.getReader();
   if (!reader) return new Uint8Array(0);
   const chunks: Uint8Array[] = [];
   let size = 0;

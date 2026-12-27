@@ -11,6 +11,7 @@ import {
   type MessageBody,
 } from './crypto';
 import { MAX_UPLOAD_BYTES } from './limits';
+import { readBody } from './request-guard';
 
 /** iv (12) + GCM tag (16) added by sealBlob. */
 const SEAL_OVERHEAD = 28;
@@ -54,19 +55,18 @@ export async function compactBody(body: MessageBody): Promise<MessageBody> {
   return { p: await uploadSealed(new TextEncoder().encode(JSON.stringify(body))) };
 }
 
-async function fetchCid(cid: string): Promise<Response> {
+/** The peer picks the CID, so the size is enforced while reading, not from headers. */
+async function fetchCid(cid: string): Promise<Uint8Array<ArrayBuffer>> {
   if (!isCid(cid)) throw new Error('Invalid CID');
   const res = await fetch(getIpfsUrl(cid), { signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`IPFS gateway: ${res.status}`);
-  if (Number(res.headers.get('content-length') ?? 0) > MAX_UPLOAD_BYTES) {
-    throw new Error('Attachment too large');
-  }
-  return res;
+  const bytes = await readBody(res, MAX_UPLOAD_BYTES);
+  if (!bytes) throw new Error('Attachment too large');
+  return bytes;
 }
 
 export async function downloadBlob(ref: BlobRef): Promise<Uint8Array<ArrayBuffer>> {
-  const res = await fetchCid(ref.c);
-  return openBlob(new Uint8Array(await res.arrayBuffer()), ref.k);
+  return openBlob(await fetchCid(ref.c), ref.k);
 }
 
 /** Follows an on-chain pointer to the full message body. */
@@ -75,7 +75,7 @@ export async function resolveBody(ref: BlobRef): Promise<MessageBody> {
 }
 
 export async function fetchLegacyPayload(cid: string): Promise<LegacyPayload> {
-  const raw = (await (await fetchCid(cid)).json()) as Record<string, unknown> | null;
+  const raw = JSON.parse(new TextDecoder().decode(await fetchCid(cid))) as Record<string, unknown> | null;
   return {
     t: typeof raw?.t === 'string' ? raw.t : undefined,
     f: isCid(raw?.f) ? raw.f : undefined,

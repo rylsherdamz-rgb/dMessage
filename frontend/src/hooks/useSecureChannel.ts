@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useWallet } from '@/components/wallet/WalletProvider';
-import { useProfile } from '@/hooks/useProfile';
+import { profileKey, useProfile } from '@/hooks/useProfile';
 import { safetyNumber, sealMessage, type MessageBody } from '@/lib/crypto';
 import {
   acceptPeerKey,
@@ -12,6 +13,7 @@ import {
   setPeerVerified,
   type PeerRecord,
 } from '@/lib/keystore';
+import { readProfile } from '@/lib/registry';
 
 export type ChannelStatus =
   | 'loading'
@@ -33,8 +35,10 @@ export type ChannelStatus =
  */
 export function useSecureChannel(peer: string) {
   const { address } = useWallet();
-  const mine = useProfile(address);
-  const theirs = useProfile(peer);
+  const client = useQueryClient();
+  // Polled: either key can change, or first appear, while the chat stays open.
+  const mine = useProfile(address, { poll: true });
+  const theirs = useProfile(peer, { poll: true });
   const myPub = mine.data?.encryptionPubkey;
   const peerPub = theirs.data?.encryptionPubkey;
 
@@ -69,8 +73,9 @@ export function useSecureChannel(peer: string) {
   }, [address, peer, myPub, peerPub]);
 
   let status: ChannelStatus;
-  if (mine.isError || theirs.isError) status = 'error';
-  else if (mine.isPending || theirs.isPending) status = 'loading';
+  // `data` survives a failed poll, so one bad request doesn't block the chat.
+  if (mine.data === undefined || theirs.data === undefined)
+    status = mine.isError || theirs.isError ? 'error' : 'loading';
   else if (!myPub) status = 'self-unregistered';
   else if (hasKey === null) status = 'loading';
   else if (!hasKey) status = 'self-key-missing';
@@ -85,6 +90,12 @@ export function useSecureChannel(peer: string) {
       if (status !== 'ready' || !address || !key || !peerPub) {
         throw new Error('Secure channel is not ready');
       }
+      // Polling can lag behind a rotation, so check once more before encrypting.
+      const latest = await readProfile(peer);
+      if (latest?.encryptionPubkey !== peerPub) {
+        client.setQueryData(profileKey(peer), latest);
+        throw new Error("This contact's encryption key just changed. Nothing was sent.");
+      }
       return sealMessage({
         body,
         sender: address,
@@ -93,7 +104,7 @@ export function useSecureChannel(peer: string) {
         recipientPub: peerPub,
       });
     },
-    [status, address, peer, myPub, peerPub],
+    [status, address, peer, myPub, peerPub, client],
   );
 
   const accept = useCallback(() => {

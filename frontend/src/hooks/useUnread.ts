@@ -15,7 +15,8 @@ export function useUnreadCount(peerAddress?: string) {
     enabled: !!address && !!CONTRACT_IDS.messages,
     queryFn: async () => {
       if (!address) return 0;
-      return countUnread(address, await fetchInbox(client, address, address), peerAddress);
+      const { messages } = await fetchInbox(client, address, address);
+      return countUnread(address, messages, peerAddress);
     },
     staleTime: 5_000,
     refetchInterval: 6_000,

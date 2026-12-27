@@ -5,7 +5,7 @@ import { useWallet } from '@/components/wallet/WalletProvider';
 import { useProfile } from '@/hooks/useProfile';
 import { CONTRACT_IDS } from '@/lib/stellar';
 import { isEnvelope, openMessage, toB64, type MessageBody } from '@/lib/crypto';
-import { fetchInbox, type InboxMessage } from '@/lib/inbox';
+import { fetchInbox, INBOX_PAGES, type InboxMessage } from '@/lib/inbox';
 import { getKeyring, getPeer } from '@/lib/keystore';
 
 export interface MessageData {
@@ -58,35 +58,47 @@ async function toMessage(
   }
 }
 
-export function useMessages(peerAddress: string) {
+export interface Thread {
+  messages: MessageData[];
+  /** Either inbox has older messages that were not read. */
+  hasOlder: boolean;
+}
+
+export function useMessages(peerAddress: string, maxPages = INBOX_PAGES) {
   const { address } = useWallet();
   const client = useQueryClient();
   const { data: profile, isPending } = useProfile(peerAddress);
   const peerPub = profile?.encryptionPubkey ?? null;
 
-  return useQuery<MessageData[]>({
-    queryKey: [THREAD_KEY, CONTRACT_IDS.messages, address, peerAddress, peerPub],
+  return useQuery<Thread>({
+    queryKey: [THREAD_KEY, CONTRACT_IDS.messages, address, peerAddress, peerPub, maxPages],
     enabled: !!address && !!CONTRACT_IDS.messages && !isPending,
     queryFn: async () => {
-      if (!address) return [];
+      if (!address) return { messages: [], hasOlder: false };
       const [mine, theirs] = await Promise.all([
-        fetchInbox(client, address, address),
-        fetchInbox(client, peerAddress, address),
+        fetchInbox(client, address, address, maxPages),
+        fetchInbox(client, peerAddress, address, maxPages),
       ]);
       const peerPubs = Array.from(
         new Set([...(peerPub ? [peerPub] : []), ...(getPeer(address, peerAddress)?.keys ?? [])]),
       );
       const messages = await Promise.all([
-        ...mine
+        ...mine.messages
           .filter((m) => m.sender === peerAddress)
           .map((m) => toMessage(m, address, address, peerPubs)),
         // A note-to-self already appears in the first list.
-        ...theirs
+        ...theirs.messages
           .filter((m) => m.sender === address && peerAddress !== address)
           .map((m) => toMessage(m, address, peerAddress, peerPubs)),
       ]);
-      return messages.sort((a, b) => a.timestamp - b.timestamp);
+      return {
+        messages: messages.sort((a, b) => a.timestamp - b.timestamp),
+        hasOlder: mine.hasOlder || theirs.hasOlder,
+      };
     },
+    // Keep this thread on screen while older pages or a new key load.
+    placeholderData: (prev, query) =>
+      query?.queryKey[2] === address && query?.queryKey[3] === peerAddress ? prev : undefined,
     staleTime: 5_000,
     refetchInterval: 6_000,
   });

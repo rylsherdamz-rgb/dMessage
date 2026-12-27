@@ -9,6 +9,7 @@ import {
   scValToNative,
 } from '@stellar/stellar-sdk';
 import { CONTRACT_IDS } from '@/lib/contract-ids';
+import { callerSigned } from '@/lib/relay-auth';
 import { release, reserve, usageSnapshot } from '@/lib/relay-guard';
 import { clientIp, createRateLimiter, originAllowed, readBody } from '@/lib/request-guard';
 
@@ -24,8 +25,10 @@ import { clientIp, createRateLimiter, originAllowed, readBody } from '@/lib/requ
  * Security: the sponsor secret lives only on the server (`SPONSOR_SECRET`). Every
  * inbound transaction is validated before signing — it must be sourced by the
  * sponsor, contain exactly one `invokeHostFunction` operation that calls one of
- * our known contracts via a `*_sponsored` method, and name the sponsor as its
- * first argument. This bounds what the sponsor will ever pay for.
+ * our known contracts via a `*_sponsored` method, name the sponsor as its first
+ * argument, and carry the user's own signature over that exact call. A simulation
+ * then rejects replayed or expired signatures. This bounds what the sponsor will
+ * ever pay for.
  */
 
 export const runtime = 'nodejs';
@@ -114,8 +117,23 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: validation.reason ?? 'Invalid transaction' }, { status: 400 });
   }
 
+  // Signed entries are public once on-chain, so an old one can be copied into a
+  // new transaction. Simulating with the signatures attached makes the network
+  // check the nonce and expiry, so nothing is spent on a call bound to fail.
+  const server = new rpc.Server(RPC_URL, { allowHttp: RPC_URL.startsWith('http://') });
+  try {
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return NextResponse.json({ error: 'The network would reject this call' }, { status: 400 });
+    }
+  } catch (e) {
+    console.error('[relay] simulation failed:', (e as Error).message);
+    return NextResponse.json({ error: 'Network unavailable. Try again.' }, { status: 502 });
+  }
+
   // Abuse protection: per-address rate limits, per-tx fee cap, daily spend cap.
-  // Reserved before any await so concurrent requests can't all pass one check.
+  // Check and count are one synchronous step, so concurrent requests can't all
+  // pass the same check.
   const spend = {
     caller: validation.caller,
     method: validation.method,
@@ -134,8 +152,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Sponsor signing failed' }, { status: 500 });
   }
 
-  const server = new rpc.Server(RPC_URL, { allowHttp: RPC_URL.startsWith('http://') });
-
   let send;
   try {
     send = await server.sendTransaction(tx);
@@ -153,6 +169,9 @@ export async function POST(req: Request) {
       { status: 502 },
     );
   }
+
+  // Already submitted earlier, and counted then. Resending it costs nothing.
+  if (send.status === 'DUPLICATE') release(spend);
 
   // Accepted for inclusion: billed to the sponsor even if the Soroban call fails,
   // so the reservation stands.
@@ -182,7 +201,11 @@ function validateSponsoredTx(tx: ReturnType<typeof TransactionBuilder.fromXDR>, 
   // Narrow away the fee-bump case (already handled by caller).
   const inner = tx as unknown as {
     source: string;
-    operations: { type: string; func?: xdr.HostFunction }[];
+    operations: {
+      type: string;
+      func?: xdr.HostFunction;
+      auth?: xdr.SorobanAuthorizationEntry[];
+    }[];
   };
 
   if (inner.source !== sponsor) {
@@ -247,6 +270,12 @@ function validateSponsoredTx(tx: ReturnType<typeof TransactionBuilder.fromXDR>, 
     }
   } catch {
     return { ok: false, reason: 'Unable to decode caller address' };
+  }
+
+  // Without this, anyone could spend another user's daily allowance, or make the
+  // sponsor pay for calls that are certain to fail.
+  if (!callerSigned(op.auth ?? [], invoke, caller, NETWORK_PASSPHRASE)) {
+    return { ok: false, reason: 'The caller has not signed this call' };
   }
 
   return { ok: true, caller, method: fnName };

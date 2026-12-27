@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { MAX_UPLOAD_BYTES } from '@/lib/limits';
-import { clientIp, createRateLimiter, originAllowed, readBody } from '@/lib/request-guard';
+import {
+  clientIp,
+  createDailyBudget,
+  createRateLimiter,
+  originAllowed,
+  readBody,
+} from '@/lib/request-guard';
 
 /**
  * Pins an already-encrypted blob to IPFS.
@@ -13,6 +19,10 @@ import { clientIp, createRateLimiter, originAllowed, readBody } from '@/lib/requ
 export const runtime = 'nodejs';
 
 const withinLimit = createRateLimiter(20, 60_000);
+// Uploads need no sign-in, so also bound what everyone together can pin per day.
+const takeBudget = createDailyBudget(
+  () => Number(process.env.IPFS_DAILY_MB_CAP || 200) * 1_000_000,
+);
 
 export async function POST(req: Request) {
   if (!originAllowed(req, process.env.RELAY_ALLOWED_ORIGINS)) {
@@ -32,6 +42,13 @@ export async function POST(req: Request) {
   const body = await readBody(req, MAX_UPLOAD_BYTES);
   if (!body) return NextResponse.json({ error: 'File is too large' }, { status: 413 });
   if (body.length === 0) return NextResponse.json({ error: 'Empty upload' }, { status: 400 });
+  if (!takeBudget(body.length)) {
+    console.error('[ipfs] daily upload cap reached');
+    return NextResponse.json(
+      { error: 'Daily upload limit reached. Try again tomorrow.' },
+      { status: 503 },
+    );
+  }
 
   const form = new FormData();
   form.append('file', new Blob([body], { type: 'application/octet-stream' }), 'sealed.bin');
@@ -46,6 +63,7 @@ export async function POST(req: Request) {
     const { IpfsHash } = (await res.json()) as { IpfsHash: string };
     return NextResponse.json({ cid: IpfsHash });
   } catch (err) {
+    takeBudget(-body.length);
     console.error('[ipfs] pin failed:', (err as Error).message);
     return NextResponse.json({ error: 'Upload failed. Try again.' }, { status: 502 });
   }
