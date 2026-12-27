@@ -25,9 +25,7 @@ export const arg = {
 
 /**
  * Read-only contract call via transaction simulation.
- * Tries to fetch the real account for a valid sequence number;
- * falls back to a placeholder (sequence '0') if the account hasn't
- * been funded on testnet yet or the RPC doesn't support it.
+ * Simulation ignores the sequence number, so the account needn't exist.
  * Returns the decoded native value, or `null` for void/None results.
  */
 export async function readContract<T = unknown>(
@@ -39,14 +37,7 @@ export async function readContract<T = unknown>(
   const server = getSorobanServer();
   const contract = new Contract(contractId);
 
-  let source: Account;
-  try {
-    source = await server.getAccount(sourceAddress);
-  } catch {
-    source = new Account(sourceAddress, '0');
-  }
-
-  const tx = new TransactionBuilder(source, {
+  const tx = new TransactionBuilder(new Account(sourceAddress, '0'), {
     fee: '100',
     networkPassphrase: NETWORK_PASSPHRASE,
   })
@@ -84,11 +75,16 @@ export async function writeContract(
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(30)
+    .setTimeout(120) // includes the time spent in the wallet prompt
     .build();
 
   const prepared = await server.prepareTransaction(built);
   const signedXdr = await signTransaction(prepared.toXDR());
   const signedTx = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
-  return server.sendTransaction(signedTx);
+  const sent = await server.sendTransaction(signedTx);
+  // These come back as a status, not an exception.
+  if (sent.status === 'ERROR' || sent.status === 'TRY_AGAIN_LATER') {
+    throw new Error('The network rejected the transaction. Try again.');
+  }
+  return sent;
 }

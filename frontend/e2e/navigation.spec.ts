@@ -27,17 +27,17 @@ test.describe('Site Navigation', () => {
 
   test('archive page shows connect gate when not connected', async ({ page }) => {
     await page.goto('/archive');
-    await expect(page.locator('text=Connect your wallet')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connect Wallet' })).toBeVisible();
   });
 
   test('settings page shows connect gate when not connected', async ({ page }) => {
     await page.goto('/settings');
-    await expect(page.locator('text=Connect your wallet')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connect Wallet' })).toBeVisible();
   });
 
-  test('conversation page shows back button', async ({ page }) => {
+  test('conversation page rejects an invalid address', async ({ page }) => {
     await page.goto('/conversation/abc123');
-    await expect(page.locator('a').filter({ hasText: 'Back' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Not a Stellar address' })).toBeVisible();
   });
 
   test('404 page for unknown routes', async ({ page }) => {

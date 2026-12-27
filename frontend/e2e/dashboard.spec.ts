@@ -16,7 +16,7 @@ test.describe('Dashboard Page', () => {
 
   test('should display ConnectGate heading', async ({ page }) => {
     await expect(page.getByRole('heading', { name: 'Connect Wallet' })).toBeVisible();
-    await expect(page.getByText('Authenticate to continue')).toBeVisible();
+    await expect(page.getByText('Authenticate to start messaging')).toBeVisible();
   });
 
   test('should have nav links: Chats, Archive, Settings', async ({ page }) => {

@@ -18,17 +18,17 @@ const STEPS: Step[] = [
   {
     no: '02',
     title: 'Register',
-    body: 'Publish your X25519 public key to the UserRegistry contract so others can encrypt messages to you.',
+    body: 'Pick a username and publish your public key to the UserRegistry contract so others can encrypt messages to you.',
   },
   {
     no: '03',
     title: 'Encrypt',
-    body: 'Messages are sealed in your browser with a shared secret derived via ECDH, then stored on-chain.',
+    body: 'Messages are sealed in your browser with a key only you and your contact can derive.',
   },
   {
     no: '04',
-    title: 'Anchor',
-    body: 'The encrypted content is written to Soroban, ordered within your inbox. Tamper-evident, forever.',
+    title: 'Send',
+    body: 'The encrypted message is written to your contact’s inbox on Soroban. Their browser decrypts it.',
   },
 ];
 
@@ -41,12 +41,12 @@ export function HowItWorks() {
       <div className="mx-auto w-full max-w-6xl px-6 py-28">
         <Reveal>
           <div className="flex items-center gap-3">
-            <span className="status-dot bg-[var(--cyan)] text-[var(--cyan)]" />
+            <span className="status-dot bg-[var(--cyan)] text-[var(--cyan-text)]" />
             <span className="font-mono text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">
               How it works
             </span>
           </div>
-          <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight">
+          <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight">
             Four steps from
             <br />
             wallet to whisper.
@@ -57,10 +57,10 @@ export function HowItWorks() {
           {STEPS.map((s, i) => (
             <Reveal key={s.no} delay={i * 0.08}>
               <div className="group relative h-full bg-[var(--bg-surface)] p-7 transition-colors hover:bg-[var(--bg-elevated)]">
-                <span className="font-mono text-5xl font-black leading-none text-[var(--border-strong)] transition-colors group-hover:text-[var(--accent)]">
+                <span className="font-mono text-5xl font-black leading-none text-[var(--text-faint)] transition-colors group-hover:text-[var(--accent-text)]">
                   {s.no}
                 </span>
-                <h3 className="mt-6 font-mono text-lg font-black tracking-tight text-white">
+                <h3 className="mt-6 font-mono text-lg font-black tracking-tight text-[var(--text)]">
                   {s.title}
                 </h3>
                 <p className="mt-3 font-mono text-xs leading-relaxed text-[var(--text-muted)]">
@@ -69,7 +69,7 @@ export function HowItWorks() {
                 {i < STEPS.length - 1 && (
                   <ArrowRight
                     aria-hidden
-                    className="absolute right-4 top-7 hidden text-[var(--accent)] lg:block"
+                    className="absolute right-4 top-7 hidden text-[var(--accent-text)] lg:block"
                     strokeWidth={2}
                   />
                 )}

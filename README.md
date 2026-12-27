@@ -10,34 +10,32 @@
 
 ## Project Description
 
-dMessage is a decentralized, end-to-end encrypted messaging platform built on the Stellar blockchain — created so you can talk without being listened to, mined, traded, or fed into someone's AI training pipeline.
+dMessage is a decentralized, end-to-end encrypted messaging platform built on the Stellar blockchain. It exists so that what you write can be read only by the person you wrote it to.
 
-Big tech companies treat your private conversations as their free data mine. Every message, every contact, every metadata point is scraped, analyzed, and used to train models you'll never control and profits you'll never see. dMessage exists to break that cycle.
-
-Your data is not their product. Your words are not their training set.
-
-Messages are encrypted on your device using X25519 ECDH key exchange + AES-GCM-256 — the same standards militaries and security professionals trust. The encrypted blobs live on IPFS, not on a corporate server. Only cryptographic hashes and metadata touch the Stellar Soroban blockchain, which no single entity controls. No servers to subpoena. No database to breach. No CEO to decide your data is worth more than your privacy.
+Messages are encrypted on your device using ECDH P-256 key exchange + AES-256-GCM, then written to the recipient's inbox on the Stellar Soroban blockchain. Attachments and long messages are encrypted and stored on IPFS. There is no message database to breach. Who messaged whom, and when, is public on-chain: see [SECURITY.md](SECURITY.md) for exactly what is and isn't protected.
 
 ## Project Vision
 
 A world where:
 - Your identity is your wallet — not a login tied to your real name, phone number, or email
 - Your messages are private by default — end-to-end encrypted before they leave your device
-- Your data stays yours — no one can resell, train on, or monetize your conversations
-- Your communication is uncensorable — no intermediary can decide who you're allowed to talk to
+- Your conversations don't depend on one company's servers
 
 ## Key Features
 
-- **Stellar Wallet Identity**: Login with Freighter, Albedo, or any Stellar wallet via Wallet Kit
-- **End-to-End Encryption**: X25519 ECDH key exchange + AES-GCM-256 symmetric encryption (Web Crypto API)
-- **Decentralized Storage**: IPFS for encrypted message content, Soroban for metadata/hashes
+- **Stellar Wallet Identity**: Connect Freighter, xBull, LOBSTR or Hana
+- **End-to-End Encryption**: ECDH P-256 + HKDF + AES-256-GCM (Web Crypto API). The app refuses to send anything it can't encrypt
+- **Safety Numbers**: Verify contacts out-of-band; key changes pause sending until you accept them
+- **Encrypted Key Backup**: Move your keys between devices with a passphrase-protected file
+- **Invite Links**: Share `/invite/<address>` to start a chat
+- **Decentralized Storage**: Soroban for encrypted messages, IPFS for encrypted attachments and long messages
 - **Real-time Threads**: Live message updates via React Query + Soroban contract queries
 - **Media Support**: Text and image sharing with IPFS pinning
 - **Wallet Integration**: Native Stellar transaction signing for contract interactions
 - **Low Gas Costs**: Optimized Soroban storage patterns using persistent storage
-- **Gasless / Fee Sponsorship**: A sponsor/relayer can pay a user's fee via Stellar fee-bump, so new users transact without holding XLM (on-chain sponsorship accounting via `*_sponsored` functions)
-- **Open Source**: Fully auditable smart contracts and frontend code
-- **Dark Theme**: Modern UI with Tailwind CSS v4, custom OKLCH color system
+- **Gasless / Fee Sponsorship**: A relayer can pay a user's fee, so new users transact without holding XLM. Needs a wallet that signs authorization entries (Freighter, Hana); others pay with test XLM
+- **Open Source**: Smart contracts and frontend code are public
+- **Dark and Light Themes**: UI with Tailwind CSS v4, custom OKLCH color system
 - **3D Landing Page**: Interactive hero scene with Three.js and Framer Motion
 
 ## Tech Stack
@@ -53,7 +51,7 @@ A world where:
 | Wallet | Stellar Wallet Kit 2 |
 | Crypto | Web Crypto API (ECDH P-256, AES-GCM-256) |
 | Storage | IPFS (pinning service + gateway) |
-| CI/CD | GitHub Actions (Soroban deploy + Vercel) |
+| CI/CD | GitHub Actions (tests, contract builds, Vercel deploy) |
 
 ## Architecture
 
@@ -96,75 +94,49 @@ use (see [Advanced Features](#advanced-features)).
 
 ### UserRegistry
 - `register_user(caller, username, encryption_pubkey, metadata_ipfs)` — Register or update your profile
-- `register_user_sponsored(sponsor, caller, …)` — Gasless register; `sponsor` pays the fee (fee-bump) and is recorded on-chain
+- `register_user_sponsored(sponsor, caller, …)` — Gasless register; `sponsor` pays the fee and is recorded on-chain
 - `get_user(addr)` — Get a user's profile by their Stellar address
 - `get_sponsored_count(sponsor)` — How many actions a sponsor has paid for
 
 ### SocialGraph
 - `ensure_conversation(caller, user_a, user_b)` — Create or get a deterministic conversation between two users
-- `ensure_conversation_sponsored(sponsor, caller, user_a, user_b)` — Gasless variant; `sponsor` pays via fee-bump
+- `ensure_conversation_sponsored(sponsor, caller, user_a, user_b)` — Gasless variant; `sponsor` pays
 - `get_user_conversations(user_addr)` — Get all conversation references for a user
 - `get_sponsored_count(sponsor)` — How many actions a sponsor has paid for
 
 ### MessageContract
 - `send_message(sender, recipient, content)` — Store a message in the recipient's inbox
-- `send_message_sponsored(sponsor, sender, recipient, content)` — Gasless send; `sponsor` pays via fee-bump
+- `send_message_sponsored(sponsor, sender, recipient, content)` — Gasless send; `sponsor` pays
 - `get_messages(user, page, page_size)` — Paginated inbox retrieval
 - `mark_as_read(caller, index)` — Mark a message as read
-- `mark_as_read_sponsored(sponsor, caller, index)` — Gasless mark-as-read; `sponsor` pays via fee-bump
+- `mark_as_read_sponsored(sponsor, caller, index)` — Gasless mark-as-read; `sponsor` pays
 - `my_message_count(user)` — Get the total message count for a user
 - `get_sponsored_count(sponsor)` — How many actions a sponsor has paid for
 
 ## Advanced Features
 
-### Fee Sponsorship — Gasless Transactions via Fee-Bump
+### Fee Sponsorship
 
-The current contracts (see [`contracts/gasless/`](contracts/gasless)) let a
-**sponsor/relayer pay a user's transaction fee**, so a brand-new user with **no
-XLM** can register, send messages, and mark them read — a fully gasless
-experience.
+The current contracts (see [`contracts/gasless/`](contracts/gasless)) let a **sponsor pay a user's
+transaction fee**, so someone with **no XLM** can register and send messages.
 
-**How fee-bump works on Stellar.** A fee-bump is a transaction-envelope feature,
-not contract logic. One transaction is wrapped inside another:
+1. The browser prepares one call to a `*_sponsored` function and asks the wallet to sign a Soroban
+   authorization entry for exactly that call. This satisfies `caller.require_auth()`.
+2. It sends the call and the signature to `/api/relay`, never a whole transaction.
+3. The relayer checks the contract, the function, the arguments and the signature. It then builds its
+   own transaction with the sponsor as source account, simulates it, signs it and submits it.
+4. The network charges the **sponsor**; the user spends nothing.
 
-```
-┌─────────────────────────────────────────────┐
-│  FeeBumpTransaction (OUTER)                   │
-│  • feeSource  = SPONSOR account               │  ← pays the XLM fee
-│  • signatures = [ sponsor's signature ]        │
-│   ┌─────────────────────────────────────────┐ │
-│   │  Transaction (INNER)                      │ │
-│   │  • source     = USER account              │ │  ← the real action
-│   │  • operation  = InvokeHostFunction(...)   │ │     (calls the contract)
-│   │  • Soroban auth signed by USER            │ │
-│   └─────────────────────────────────────────┘ │
-└─────────────────────────────────────────────┘
-```
+**Security.** The sponsor can't change what the user signed: any change invalidates the signature. The
+user can't influence the sponsor's transaction beyond that one call: the sequence number, fee,
+resources and expiry are all chosen by the server. Per-address, per-IP and daily limits bound the cost.
 
-1. The user signs the Soroban auth entries of the inner transaction (this is what
-   satisfies `caller.require_auth()` / `sender.require_auth()` in the contract).
-2. A sponsor account wraps it in a `FeeBumpTransaction` (fee source = sponsor),
-   signs the outer envelope, and submits it.
-3. The network charges the **sponsor**; the user spends nothing.
+**When it isn't used.** If no relayer is configured, its limits are used up, or the wallet can't sign
+authorization entries (xBull, LOBSTR), the app sends an ordinary transaction that the user pays for.
 
-**Security.** The user's signature covers the inner transaction, and the sponsor
-**cannot alter it** — any change invalidates the user's signature and the Soroban
-auth entries. The sponsor controls *whether* the action is paid for, never *what*
-the action does.
-
-**On-chain accountability (what the contracts add).** Fee-bump alone leaves no
-contract-level record of who sponsored whom. Each state-changing function gains a
-`*_sponsored` variant that:
-
-- requires `sponsor.require_auth()` (the sponsor cryptographically consents, so the
-  tally cannot be forged) **and** the user's own `require_auth()`;
-- increments a per-sponsor counter readable via `get_sponsored_count(sponsor)`;
-- emits a `Sponsored` event with `(sponsor, user)` topics.
-
-This enables relayer analytics, rate-limiting, and abuse prevention (e.g. "this
-sponsor has funded N actions this month — stop relaying"). The original,
-self-paid functions are kept intact and still work — including transparently
-under a fee-bump.
+**On-chain record.** Each `*_sponsored` function also requires `sponsor.require_auth()`, increments a
+counter readable through `get_sponsored_count(sponsor)` and emits a `Sponsored` event. The counter
+shows calls a sponsor agreed to, not fees paid.
 
 ### Migration Note — New Contracts & Deprecations
 
@@ -182,26 +154,25 @@ table for their addresses and WASM hashes.
 
 #### Current — Gasless / Fee-Sponsored (in use)
 
-These contracts add **Fee Sponsorship**: a sponsor/relayer account can pay a user's
-transaction fee via a Stellar fee-bump transaction, so users transact without holding
-XLM. Each state-changing function has a `*_sponsored` variant that records on-chain
+These contracts add **Fee Sponsorship**: a relayer account can pay a user's transaction
+fee, so users transact without holding XLM. Each state-changing function has a `*_sponsored` variant that records on-chain
 sponsorship (`get_sponsored_count`, `Sponsored` event). Source lives in
 [`contracts/gasless/`](contracts/gasless).
 
-> **Security-hardened build.** These are the audited versions (see
+> **Security-hardened build.** These versions were reviewed internally, not by an independent firm (see
 > [`contracts/gasless/SECURITY_AUDIT.md`](contracts/gasless/SECURITY_AUDIT.md)):
 > indexed inbox storage (no unbounded-growth DoS), participant-only conversation
-> creation, persistent-entry TTL bumping, 32-byte pubkey validation, global
-> username uniqueness, and message/field size caps. The earlier (pre-audit)
+> creation, persistent-entry TTL bumping, pubkey length checks (32 to 128 bytes), global
+> username uniqueness, and message/field size caps. The report also lists what is still open. The earlier (pre-audit)
 > gasless build is listed under [Deprecated](#deprecated-contracts-kept-for-reference-no-longer-used).
 
 | Contract | Address | WASM Hash (SHA256) |
 |----------|---------|-------------------|
 | UserRegistry (gasless) | `CDHJHY3LQWJM3PPKGFA6QRDUK2JQU5DQEBFKL42I3UEZNNM6IRFF76DJ` | `053d3a283dc2fdd605f53420e1f169adc0036b8edbcab16ef38139637ccc5627` |
 | SocialGraph (gasless) | `CC3SRPHPKC4WIEJUSQY5KKUSHCBO2Y77VDXIDRKX6XVZLHKTIOQEPULK` | `435836ec67d6ae80557ff606ee80f6178fbd30a3cc6fc79956b46c486d56ad6a` |
-| MessageContract (gasless) | `CAGETMAVXLCMB7NLZFF6TPHVAXJAQY4DQ2CTJWPQP5TL32PLQT7IVBEO` | `9133e011abaa8537d6f271378b3920f884976c94adcf4445f1b6f051cb5af26a` |
+| MessageContract (gasless) | `CB6A3AMUSDIH7KKZRQ4Y2MT6PSBFQPJND5T5USLQJGTQAPTQ4IIX3QEE` | `9bdbc9f47cdc08ce50621a77f314f2ea9cd1925856c452c65f473fa67ae59a07` |
 
-Explorer: [UserRegistry](https://stellar.expert/explorer/testnet/contract/CDHJHY3LQWJM3PPKGFA6QRDUK2JQU5DQEBFKL42I3UEZNNM6IRFF76DJ) · [SocialGraph](https://stellar.expert/explorer/testnet/contract/CC3SRPHPKC4WIEJUSQY5KKUSHCBO2Y77VDXIDRKX6XVZLHKTIOQEPULK) · [Messages](https://stellar.expert/explorer/testnet/contract/CAGETMAVXLCMB7NLZFF6TPHVAXJAQY4DQ2CTJWPQP5TL32PLQT7IVBEO)
+Explorer: [UserRegistry](https://stellar.expert/explorer/testnet/contract/CDHJHY3LQWJM3PPKGFA6QRDUK2JQU5DQEBFKL42I3UEZNNM6IRFF76DJ) · [SocialGraph](https://stellar.expert/explorer/testnet/contract/CC3SRPHPKC4WIEJUSQY5KKUSHCBO2Y77VDXIDRKX6XVZLHKTIOQEPULK) · [Messages](https://stellar.expert/explorer/testnet/contract/CB6A3AMUSDIH7KKZRQ4Y2MT6PSBFQPJND5T5USLQJGTQAPTQ4IIX3QEE)
 
 The gasless contracts were deployed by account [`GDTPJE3COWLAYGDQ4GOGZF64CLHME6HJ5AVDO2ZC44HZXCHJZUXCEPAM`](https://stellar.expert/explorer/testnet/account/GDTPJE3COWLAYGDQ4GOGZF64CLHME6HJ5AVDO2ZC44HZXCHJZUXCEPAM).
 
@@ -227,21 +198,15 @@ The deprecated contracts were deployed by [`GDTPJE3COWLAYGDQ4GOGZF64CLHME6HJ5AVD
 
 ### Source Verification
 
-Anyone can verify the **current (gasless)** contracts by rebuilding from source:
+Build the current contracts with the recorded compiler and target, and compare them with [`deployment.json`](deployment.json):
 
 ```bash
-# 1. Clone the repo at the deployment commit (audited gasless build, branch level6)
-git checkout 4b40a6d
-
-# 2. Build each gasless contract (wasm32v1-none)
-cd contracts/gasless/user_registry_gasless && stellar contract build && cd -
-cd contracts/gasless/social_graph_gasless && stellar contract build && cd -
-cd contracts/gasless/messages_gasless && stellar contract build && cd -
-
-# 3. Compare SHA256 hashes
-sha256sum contracts/gasless/target/wasm32v1-none/release/*.wasm
-# The output should match the gasless WASM hashes in the table above
+make verify
 ```
+
+The hash only matches when the source and the compiler are the ones used for the deployment. In our
+last check (December 2026, Rust 1.96.0), Messages matched; UserRegistry and SocialGraph did not, so their deployed
+code can't currently be confirmed from this repository.
 
 The deprecated (non-gasless) contracts can still be verified by building
 `contracts/user_registry`, `contracts/social_graph`, and `contracts/messages`.
@@ -252,7 +217,7 @@ The deployment manifest with full metadata (current + deprecated) is at
 
 ### Mainnet Deployment
 
-The gasless / fee-sponsored contracts are deployed on **Stellar Mainnet**:
+The app doesn't use these: it runs on testnet only. The gasless / fee-sponsored contracts are deployed on **Stellar Mainnet**:
 
 | Contract | Address | WASM Hash (SHA256) |
 |----------|---------|-------------------|
@@ -267,8 +232,8 @@ Explorer: [UserRegistry](https://stellar.expert/explorer/public/contract/CBXX465
 ## Getting Started
 
 ### Prerequisites
-- Node.js 20+
-- Rust 1.75+ (with `wasm32-unknown-unknown` target)
+- Node.js 24+ with npm 11 (the lockfile doesn't install with npm 10)
+- Rust 1.84+ (with the `wasm32v1-none` target) and the Stellar CLI, only for the contracts
 - Stellar Freighter browser extension (for wallet connection)
 
 ### Setup
@@ -279,7 +244,7 @@ git clone https://github.com/rylsherdamz-rgb/dMessage.git
 cd dMessage
 
 # Install frontend dependencies
-cd frontend && npm install && cd ..
+cd frontend && npm ci && cd ..
 
 # Build smart contracts (current / gasless)
 cd contracts/gasless/user_registry_gasless && stellar contract build && cd -
@@ -295,12 +260,10 @@ Copy `.env.example` to `.env.local` and fill in your values:
 cp frontend/.env.example frontend/.env.local
 ```
 
-Required variables:
+All variables are optional for a first run. Contract ids come from `deployment.json`.
 - `NEXT_PUBLIC_SOROBAN_RPC` — Soroban RPC endpoint (defaults to Stellar Testnet)
-- `NEXT_PUBLIC_CONTRACT_USER_REGISTRY` — Deployed UserRegistry contract ID
-- `NEXT_PUBLIC_CONTRACT_SOCIAL_GRAPH` — Deployed SocialGraph contract ID
-- `NEXT_PUBLIC_CONTRACT_MESSAGES` — Deployed MessageContract contract ID
-- `NEXT_PUBLIC_IPFS_PIN_API` — IPFS pinning service API endpoint
+- `SPONSOR_SECRET` — Account that pays users' fees. Server-only; keep its balance low
+- `PINATA_JWT` — Pinata key for encrypted attachments. Server-only: never prefix it with `NEXT_PUBLIC_`
 
 ### Run Development Server
 
@@ -331,9 +294,9 @@ Users registered and interacting via the deployed Soroban contracts on testnet:
 ![Social graph usage](images/proof_of_users/social_graph.png)
 ![Message contract usage](images/proof_of_users/message_contract.png)
 
-## Proof of Users & Transactions — Mainnet
+## Mainnet Contract Activity
 
-Real users registered and interacting via the deployed Soroban contracts on **Stellar Mainnet**:
+Calls to the contracts on **Stellar Mainnet**. These came from scripted test runs, not from users of the app, which runs on testnet only.
 
 | Contract | Screenshot |
 |----------|-----------|
@@ -347,14 +310,12 @@ Real users registered and interacting via the deployed Soroban contracts on **St
 
 ## User Feedback
 
-dMessage was user-tested with 20 participants who provided feedback via Google Form. The raw responses and a summary of requested changes are linked below.
+Testers gave feedback through a Google Form. Raw responses contain personal details, so only a summary is published here.
 
 | Resource | Link |
 |----------|------|
 | Feedback Form (testnet) | [Google Form](https://docs.google.com/forms/d/e/1FAIpQLSc7hyuuQ1cFdldSA9DytbcR9kwo9EXT2DLPiszzqrrfrfwKVQ/viewform) |
-| Response Spreadsheet (testnet) | [Google Sheets](https://docs.google.com/spreadsheets/d/1Mif_PoLEXyziO1vClWaE9RXGxwJ5rDX-RVXyJ128YbA/edit?resourcekey=&gid=213717360#gid=213717360) |
 | Feedback Form (mainnet) | [Google Form](https://docs.google.com/forms/d/1zyI5leUeJs8zXXplWS0bevn90VjuJLDtx1kdT9P-jPs) |
-| Response Spreadsheet (mainnet) | [Google Sheets](https://docs.google.com/spreadsheets/d/1u0ba0UQ0kQsyYf9Z12CEDyTedTqyoJE17AXHWmzmjRA/edit?resourcekey=&gid=2076078332#gid=2076078332) |
 
 **Top requested improvements (ordered by frequency):**
 
@@ -369,10 +330,6 @@ dMessage was user-tested with 20 participants who provided feedback via Google F
 9. **File sharing** — send images and files beyond text
 10. **Disappearing messages** — auto-delete after viewing
 
-Full details available in the [response spreadsheet](https://docs.google.com/spreadsheets/d/1Mif_PoLEXyziO1vClWaE9RXGxwJ5rDX-RVXyJ128YbA/edit?resourcekey=&gid=213717360#gid=213717360).
-
-- **User Feedback Folder:** `user_feedback/` ([Excel export](user_feedback/dMessage%20FeedBack%20%28Responses%29.xlsx))
-
 **Demo video:**
 
 <video src="https://raw.githubusercontent.com/rylsherdamz-rgb/dMessage/level6/frontend/public/dmessage-promo.mp4" controls autoplay loop muted playsinline style="max-width:100%;border-radius:12px;"></video>
@@ -381,15 +338,15 @@ Full details available in the [response spreadsheet](https://docs.google.com/spr
 
 ### User Feedback Iteration Summary
 
-We collected structured feedback from real testers (see `user_feedback/`) and shipped a round of changes based on the most-requested items. The table below maps recurring feedback to what was actually changed in the codebase.
+We collected structured feedback from testers and shipped a round of changes based on the most-requested items. The table below maps recurring feedback to what was actually changed in the codebase.
 
 | # | What users asked for | What we changed | Status |
 |---|----------------------|-----------------|--------|
 | 1 | Dark mode toggle for late-night use | Added a Light/Dark theme toggle in **Settings → Appearance**; replaced hardcoded `text-white` styles with the themeable `--text` CSS variable across the dashboard, settings, and conversation sidebar so text stays readable in both modes | ✅ Shipped |
 | 2 | QR codes for sharing wallet addresses | Added a new `QrCode` component (`frontend/src/components/ui/QrCode.tsx`, backed by the `qrcode` package) and surfaced it in **Settings → Account → Share your address** | ✅ Shipped |
 | 3 | Search / filter for conversations | Added a conversation filter in the sidebar with a `⌘K` keyboard shortcut | ✅ Shipped |
-| 4 | Read receipts / delivery indicators | Added ✓ (delivered) and ✓✓ (read) status indicators backed by the on-chain `mark_as_read` receipt | ✅ Shipped |
-| 5 | Emoji picker in chat | Added an emoji picker to the message composer | ✅ Shipped |
+| 4 | Read receipts / delivery indicators | Added a sending state and ✓ once the message is on-chain. Read receipts are off: marking a message read would publish when you read it and cost a wallet prompt | ◑ Partial |
+| 5 | Emoji picker in chat | Tried and removed again. Your system's own emoji keyboard works in the message box | ❌ Dropped |
 | 6 | File sharing beyond text | Added image/file attachments uploaded to IPFS with only the CID sent on-chain (Messenger-style attachment chip UX) | ✅ Shipped |
 | 7 | Keyboard shortcuts for power users | Added shortcuts (e.g. `⌘K` to filter conversations) | ✅ Shipped |
 | 8 | Better mobile experience | Improved mobile responsiveness across the dashboard and sidebar layouts | ✅ Shipped |
@@ -415,13 +372,13 @@ View the dMessage pitch deck:
 
 ### Cryptographic Protocol
 
-dMessage uses a hybrid E2EE scheme combining X25519 ECDH key exchange with AES-GCM-256 symmetric encryption:
+All cryptography is in [`frontend/src/lib/crypto.ts`](frontend/src/lib/crypto.ts) and uses the browser's Web Crypto API:
 
-1. **Key Generation**: Each user generates an X25519 keypair stored in their browser's `localStorage` (never leaked to the network).
-2. **Key Registration**: The public key is published on-chain via the `UserRegistry` contract during registration.
-3. **Session Key Derivation**: When Alice messages Bob, her client fetches Bob's public key from the contract and computes a shared secret via `ECDH(Alice_priv, Bob_pub)`. This shared secret is fed through HKDF to derive a 256-bit AES key.
-4. **Encryption**: The plaintext message is encrypted with AES-GCM-256 using a random 12-byte IV. The IV + ciphertext form the encrypted payload.
-5. **Storage**: The encrypted payload is uploaded to IPFS as a JSON blob. Only the IPFS content hash (CID) is sent to the Soroban contract, keeping message content off-chain.
+1. **Key generation**: Each wallet address gets its own ECDH P-256 keypair, stored in `localStorage`. Retired keys are kept so older messages stay readable.
+2. **Key registration**: The public key (SPKI, 91 bytes) is published in `UserRegistry` during registration.
+3. **Key agreement**: `ECDH(Alice_priv, Bob_pub)` goes through HKDF-SHA-256, bound to both addresses, to give a 256-bit AES key.
+4. **Encryption**: AES-256-GCM with a random 12-byte IV. Plaintext is padded in 32-byte steps. The header and both addresses are authenticated.
+5. **Storage**: The envelope (magic, two 4-byte key ids, IV, ciphertext) goes on-chain if it fits in 256 bytes. Longer bodies and attachments are encrypted with one-time random keys and stored on IPFS; those keys travel inside the encrypted envelope.
 
 ### Smart Contract Architecture
 
@@ -441,11 +398,11 @@ functions and add `*_sponsored` entry points plus per-sponsor accounting (see
 
 ### Frontend Architecture
 
-- **Wallet Integration**: `WalletProvider` wraps the app, connecting via Stellar Wallet Kit. Supports Freighter, Albedo, and Wallet Connect.
-- **Key Management**: `keystore.ts` handles X25519 key generation (via `@noble/curves`), storage, and retrieval.
-- **Encryption Pipeline**: `crypto.ts` provides `encryptMessage` and `decryptMessage` using Web Crypto API.
+- **Wallet Integration**: `WalletProvider` wraps the app, connecting via Stellar Wallet Kit. Supports Freighter, xBull, LOBSTR and Hana.
+- **Key Management**: `keystore.ts` stores per-address keyrings, pins peer keys and handles encrypted backups.
+- **Encryption Pipeline**: `useSecureChannel` decides whether a chat can be encrypted; `crypto.ts` seals and opens messages.
 - **Data Fetching**: React Query manages contract state with configurable polling intervals for real-time updates.
-- **IPFS Layer**: `ipfs.ts` uploads encrypted payloads to Pinata and fetches them via public gateways.
+- **IPFS Layer**: `ipfs.ts` encrypts blobs and uploads them through `/api/ipfs`, which holds the Pinata key.
 
 ### Project Structure
 
@@ -463,7 +420,6 @@ dMessage/
 │       ├── hooks/       # React Query hooks
 │       └── lib/         # Crypto, IPFS, Stellar utils
 ├── ppt/                 # Pitch deck materials
-├── user_feedback/       # Collected user feedback data
 └── images/              # Screenshots & diagrams
 ```
 
@@ -478,40 +434,40 @@ dMessage/
 3. **Connect**: Go to [dmessage.vercel.app](https://dmessage.vercel.app) and click **Connect Wallet**. Approve the connection in Freighter.
 
 4. **Create Your Profile**:
-   - Choose a username (letters, numbers, underscores — not just digits)
+   - Choose a username (lowercase letters, numbers, underscores — not just digits)
    - Your encryption keypair is generated automatically in your browser
    - Sign the registration transaction via Freighter when prompted
 
 5. **Start a Conversation**:
    - Copy another user's Stellar address (you can find yours in **Settings → Account → Address**)
-   - Paste it into the search bar in the sidebar
-   - Click the conversation to open it
+   - Press **+** in the sidebar, paste the address and press **Start**
+   - Both of you need a username before messages can be encrypted
    - Type your message and hit send
 
 ### Features
 
 - **Dark/Light Mode**: Toggle in **Settings → Appearance**.
 - **QR Code**: In **Settings → Account**, click the QR code to share your address.
-- **Read Receipts**: Messages show ✓ (delivered) and ✓✓ (read) indicators.
-- **Encryption Keys**: Manage your keypair in **Settings → Encryption Keys**. Rotate keys if needed, then re-register to publish the new public key.
-- **Network Status**: Your connection to Stellar Testnet is shown in **Settings → Account**.
+- **Delivery**: A message shows *Sending…* until it is on-chain, then ✓. If it fails you can send it again.
+- **Encryption Keys**: Manage your keypair in **Settings → Encryption Keys**. Save an encrypted backup before switching device. Rotating publishes a new key; old messages stay readable on this device.
+- **Network Status**: The top bar shows that the app is on Stellar Testnet.
 
 ### Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
-| Wallet won't connect | Ensure Freighter is on Testnet and funded |
+| Wallet won't connect | Ensure your wallet is installed, unlocked and on Testnet |
 | Messages not sending | Check your encryption keypair in Settings |
 | Blank/white screen | Reload the page; clear browser cache if persistent |
 | Transaction fails | Ensure you have enough test XLM (use the friendbot) |
 
 ## Security
 
-- All smart contracts undergo third-party audit before mainnet deployment
-- Client-side E2EE using standards-compliant Web Crypto API (ECDH + AES-GCM)
-- Bug bounty program via Immunefi (post-launch)
-- Regular dependency updates with Dependabot
-- Formal verification of critical contract functions (in progress)
+See [SECURITY.md](SECURITY.md) for the threat model, known limits and how to report a vulnerability.
+
+- Client-side E2EE using the standard Web Crypto API (ECDH + AES-GCM)
+- Strict Content Security Policy and no third-party scripts on app routes
+- Contracts reviewed internally ([report](contracts/gasless/SECURITY_AUDIT.md)); no independent audit yet
 
 ## Future Scope
 
@@ -544,7 +500,7 @@ We welcome contributions of all kinds — code, design, documentation, testing, 
 See the [Getting Started](#getting-started) section above. After setup, run the test suite:
 
 ```bash
-cd frontend && npm run build
+cd frontend && npm run test:unit && npm run build && npm run test:e2e
 ```
 
 Smart contract tests:
@@ -563,14 +519,13 @@ cd contracts/gasless && cargo test
 ### Reporting Issues
 
 - **Bug reports**: Open a [GitHub Issue](https://github.com/rylsherdamz-rgb/dMessage/issues) with steps to reproduce
-- **Security vulnerabilities**: Email the maintainers directly (see security policy)
+- **Security vulnerabilities**: Follow [SECURITY.md](SECURITY.md); please don't open a public issue
 - **Feature requests**: Use the [Discussions](https://github.com/rylsherdamz-rgb/dMessage/discussions) tab
 
 ### Community
 
 - **GitHub Discussions**: [Join the conversation](https://github.com/rylsherdamz-rgb/dMessage/discussions)
 - **Twitter/X**: [Launch announcement](https://x.com/ChichiCode0/status/2071622052705157436)
-- **Discord**: [Join our server](https://discord.gg/dmessage) *(coming soon)*
 
 ## License
 

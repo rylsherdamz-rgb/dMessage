@@ -1,39 +1,37 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AtSign, Check, Loader2, X, AlertCircle } from 'lucide-react';
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { useProfile } from '@/hooks/useProfile';
 import { Avatar } from '@/components/ui/Avatar';
-import { validateUsername, checkUsernameAvailable, registerUser } from '@/lib/registry';
-import { getStoredNetwork } from '@/lib/network';
-import { waitForSponsoredTransaction } from '@/lib/gasless';
+import { validateUsername, registerUser } from '@/lib/registry';
 
 const DISMISS_KEY_PREFIX = 'dmessage:username-prompt-dismissed';
 
-type AvailState =
+type NameState =
   | { kind: 'idle' }
-  | { kind: 'checking' }
   | { kind: 'invalid'; reason: string }
-  | { kind: 'available' }
-  | { kind: 'taken'; reason: string };
+  | { kind: 'valid' };
 
 /**
  * Shown once after a wallet connects when the address has no on-chain profile.
  * Prompts for a real username (not just a numeric address) with live
- * validation + availability check, then registers it on UserRegistry.
+ * format validation, then registers it on UserRegistry, which enforces
+ * uniqueness. The contract has no name lookup, so we can't check it up front.
  */
 export function UsernamePrompt() {
   const { isConnected, address, signTransaction, signAuthEntry } = useWallet();
-  const { data: profile, isLoading, isFetched, refetch } = useProfile(address);
+  const { data: profile, isSuccess, refetch } = useProfile(address);
 
   const [dismissed, setDismissed] = useState(true);
   const [value, setValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dismissKey = address
-    ? `${DISMISS_KEY_PREFIX}:${getStoredNetwork()}:${address}`
+    ? `${DISMISS_KEY_PREFIX}:testnet:${address}`
     : null;
 
   // Restore dismissal (per session) when the wallet connects or the key changes.
@@ -48,47 +46,15 @@ export function UsernamePrompt() {
   }
 
   const open = useMemo(
-    () => isConnected && !!address && isFetched && !isLoading && !profile && !dismissed,
-    [isConnected, address, isFetched, isLoading, profile, dismissed],
+    () => isConnected && !!address && isSuccess && !profile && !dismissed,
+    [isConnected, address, isSuccess, profile, dismissed],
   );
 
-  // Result of the last completed availability check, keyed by the value it was for.
-  const [checked, setChecked] = useState<{ value: string; result: 'available' | 'taken'; reason?: string } | null>(null);
-
-  // Derive the immediate availability state from the current input; only the
-  // async check below writes state.
-  let avail: AvailState;
-  if (!value) {
-    avail = { kind: 'idle' };
-  } else {
+  let name: NameState = { kind: 'idle' };
+  if (value) {
     const v = validateUsername(value);
-    if (!v.ok) {
-      avail = { kind: 'invalid', reason: v.reason ?? 'Invalid' };
-    } else if (checked?.value === value) {
-      avail =
-        checked.result === 'available'
-          ? { kind: 'available' }
-          : { kind: 'taken', reason: checked.reason ?? 'Username taken' };
-    } else {
-      avail = { kind: 'checking' };
-    }
+    name = v.ok ? { kind: 'valid' } : { kind: 'invalid', reason: v.reason ?? 'Invalid' };
   }
-
-  // Debounced live validation + availability.
-  useEffect(() => {
-    if (!value) return;
-    const v = validateUsername(value);
-    if (!v.ok) return;
-    const t = setTimeout(async () => {
-      const res = await checkUsernameAvailable(value);
-      setChecked({
-        value,
-        result: res.available ? 'available' : 'taken',
-        reason: res.reason,
-      });
-    }, 350);
-    return () => clearTimeout(t);
-  }, [value]);
 
   const dismiss = () => {
     try {
@@ -100,25 +66,33 @@ export function UsernamePrompt() {
   };
 
   const handleSubmit = async () => {
-    if (avail.kind !== 'available' || submitting || !address) return;
+    if (name.kind !== 'valid' || submitting || !address) return;
     setSubmitting(true);
     setError(null);
     try {
-      const result = await registerUser(address, value.trim(), signTransaction, signAuthEntry);
-      // The relay has accepted the transaction. Confirm and refresh the profile
-      // in the background instead of holding this dialog open.
-      void waitForSponsoredTransaction(result.hash)
-        .then(() => refetch())
-        .catch((confirmationError) => {
-          console.error('[UsernamePrompt] registration confirmation failed:', confirmationError);
-        });
-      dismiss();
+      const write = await registerUser(address, value.trim(), signTransaction, signAuthEntry);
+      setConfirming(true);
+      // Stay open until it is certain: the name can still be lost to someone else.
+      await write.confirm();
+      await refetch(); // closes the dialog
     } catch (err) {
       console.error('[UsernamePrompt] register failed:', err);
-      setError('Registration failed. Check your wallet and try again.');
+      setError(`Registration failed. @${value} may already be taken, or the wallet declined.`);
     } finally {
+      setConfirming(false);
       setSubmitting(false);
     }
+  };
+
+  /** Keeps keyboard focus inside the dialog, and closes it on Escape. */
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') return dismiss();
+    if (e.key !== 'Tab') return;
+    const items = e.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled');
+    const edge = e.shiftKey ? items[0] : items[items.length - 1];
+    if (document.activeElement !== edge) return;
+    e.preventDefault();
+    (e.shiftKey ? items[items.length - 1] : items[0]).focus();
   };
 
   return (
@@ -139,6 +113,7 @@ export function UsernamePrompt() {
 
           <motion.div
             role="dialog"
+            onKeyDown={onKeyDown}
             aria-modal="true"
             aria-label="Choose a username"
             initial={{ opacity: 0, scale: 0.94, y: 16 }}
@@ -150,7 +125,7 @@ export function UsernamePrompt() {
             <button
               onClick={dismiss}
               aria-label="Skip for now"
-              className="absolute right-4 top-4 text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
+              className="absolute right-4 top-4 text-[var(--text-muted)] transition-colors hover:text-[var(--accent-text)]"
             >
               <X className="h-4 w-4" strokeWidth={2} />
             </button>
@@ -158,20 +133,20 @@ export function UsernamePrompt() {
             <div className="mb-1 flex items-center gap-3">
               <Avatar seed={address ?? 'anon'} size={44} />
               <div>
-                <div className="flex items-center gap-2 text-[var(--accent)]">
+                <div className="flex items-center gap-2 text-[var(--accent-text)]">
                   <AtSign className="h-4 w-4" strokeWidth={2.5} aria-hidden />
                   <span className="font-mono text-[10px] uppercase tracking-[0.25em]">
                     Claim your handle
                   </span>
                 </div>
-                <h2 className="font-mono text-xl font-black tracking-tight text-white">
+                <h2 className="font-mono text-xl font-black tracking-tight text-[var(--text)]">
                   Pick a username
                 </h2>
               </div>
             </div>
             <p className="mt-2 font-mono text-xs leading-relaxed text-[var(--text-muted)]">
               So people see a name instead of a wallet address. Letters, numbers and underscores —
-              not just digits.
+              not just digits. This also publishes the key others use to encrypt messages to you.
             </p>
 
             <div className="mt-6">
@@ -183,54 +158,50 @@ export function UsernamePrompt() {
                   onChange={(e) => setValue(e.target.value.toLowerCase())}
                   onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
                   placeholder="satoshi"
+                  aria-label="Username"
+                  readOnly={submitting}
                   maxLength={20}
-                  className="w-full bg-transparent px-2 py-3 font-mono text-sm text-white outline-none"
+                  className="w-full bg-transparent px-2 py-3 font-mono text-sm text-[var(--text)] outline-none"
                 />
                 <span className="pr-4">
-                  {avail.kind === 'checking' && (
-                    <Loader2 className="h-4 w-4 animate-spin text-[var(--text-muted)]" />
+                  {name.kind === 'valid' && (
+                    <Check className="h-4 w-4 text-[var(--accent-text)]" strokeWidth={2.5} />
                   )}
-                  {avail.kind === 'available' && (
-                    <Check className="h-4 w-4 text-[var(--accent)]" strokeWidth={2.5} />
-                  )}
-                  {(avail.kind === 'invalid' || avail.kind === 'taken') && (
-                    <AlertCircle className="h-4 w-4 text-[var(--danger)]" strokeWidth={2} />
+                  {name.kind === 'invalid' && (
+                    <AlertCircle className="h-4 w-4 text-[var(--danger-text)]" strokeWidth={2} />
                   )}
                 </span>
               </div>
 
               <div className="mt-2 h-4 font-mono text-[11px]">
-                {avail.kind === 'invalid' && (
-                  <span className="text-[var(--danger)]">{avail.reason}</span>
-                )}
-                {avail.kind === 'taken' && (
-                  <span className="text-[var(--danger)]">{avail.reason}</span>
-                )}
-                {avail.kind === 'available' && (
-                  <span className="text-[var(--accent)]">@{value} is available</span>
+                {name.kind === 'invalid' && (
+                  <span className="text-[var(--danger-text)]">{name.reason}</span>
                 )}
               </div>
             </div>
 
             {error && (
-              <p className="mt-2 font-mono text-[11px] text-[var(--danger)]">{error}</p>
+              <p role="alert" className="mt-2 font-mono text-[11px] text-[var(--danger-text)]">{error}</p>
             )}
 
             <div className="mt-5 flex items-center gap-3">
               <button
                 onClick={handleSubmit}
-                disabled={avail.kind !== 'available' || submitting}
+                disabled={name.kind !== 'valid' || submitting}
                 className="brutal flex flex-1 items-center justify-center gap-2 bg-[var(--accent)] px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-black disabled:opacity-30"
               >
                 {submitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                    {confirming ? 'Confirming…' : 'Check your wallet'}
+                  </>
                 ) : (
                   'Register on-chain'
                 )}
               </button>
               <button
                 onClick={dismiss}
-                className="font-mono text-xs uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-white"
+                className="font-mono text-xs uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
               >
                 Skip
               </button>

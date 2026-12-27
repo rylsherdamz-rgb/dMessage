@@ -1,30 +1,22 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { CONTRACT_IDS } from '@/lib/stellar';
-import { readContract, arg } from '@/lib/soroban';
+import { countUnread, fetchInbox } from '@/lib/inbox';
 
-interface RawInboxMessage {
-  sender: string;
-  read: boolean;
-}
-
+/** Unread messages from `peerAddress`, or from everyone when omitted. */
 export function useUnreadCount(peerAddress?: string) {
   const { address } = useWallet();
+  const client = useQueryClient();
 
   return useQuery<number>({
-    queryKey: ['unread-count', address, peerAddress],
-    enabled: !!address && !!peerAddress && !!CONTRACT_IDS.messages,
+    queryKey: ['unread-count', address, peerAddress ?? null],
+    enabled: !!address && !!CONTRACT_IDS.messages,
     queryFn: async () => {
-      if (!address || !peerAddress || !CONTRACT_IDS.messages) return 0;
-      const raw = await readContract<RawInboxMessage[]>(
-        CONTRACT_IDS.messages,
-        'get_messages',
-        [arg.address(address), arg.u32(0), arg.u32(100)],
-        address,
-      );
-      return (raw ?? []).filter((m) => m.sender === peerAddress && !m.read).length;
+      if (!address) return 0;
+      const { messages } = await fetchInbox(client, address, address);
+      return countUnread(address, messages, peerAddress);
     },
     staleTime: 5_000,
     refetchInterval: 6_000,

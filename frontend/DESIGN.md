@@ -33,8 +33,8 @@ displays. Accents are sRGB hex for predictable glow math.
 | `--bg-elevated` | `oklch(18% …)` | Hover / raised |
 | `--bg-inset` | `oklch(9% …)` | Wells, footers |
 | `--text` | `oklch(98% 0 0)` | Primary text |
-| `--text-muted` | `oklch(62% …)` | Body copy |
-| `--text-faint` | `oklch(42% …)` | Labels, captions |
+| `--text-muted` | `oklch(68% …)` | Body copy |
+| `--text-faint` | `oklch(60% …)` | Labels, captions |
 | `--border` | `oklch(28% …)` | Hairlines, grid |
 | `--border-strong` | `oklch(40% …)` | Brutalist borders/shadows |
 

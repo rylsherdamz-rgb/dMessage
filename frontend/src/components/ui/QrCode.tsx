@@ -4,9 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import QRCodeLib from 'qrcode';
 import { X } from 'lucide-react';
 
-function isLight(): boolean {
-  return document.documentElement.classList.contains('light');
-}
+/** Dark on white in both themes: many scanners can't read an inverted code. */
+const COLOR = { dark: '#000000', light: '#ffffff' };
 
 export function QrCode({ data, size = 180 }: { data: string; size?: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -14,24 +13,31 @@ export function QrCode({ data, size = 180 }: { data: string; size?: number }) {
 
   useEffect(() => {
     if (!canvasRef.current) return;
-    const dark = isLight() ? '#111111' : '#f0f0f0';
     QRCodeLib.toCanvas(canvasRef.current, data, {
       width: size,
       margin: 2,
-      color: { dark, light: '#ffffff00' },
+      color: COLOR,
     });
   }, [data, size]);
 
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [open]);
+
   return (
     <>
-      <canvas
-        ref={canvasRef}
-        width={size}
-        height={size}
-        className="brutal-static block cursor-pointer"
-        style={{ imageRendering: 'pixelated' }}
-        onClick={() => setOpen(true)}
-      />
+      <button type="button" aria-label="Enlarge QR code" className="block" onClick={() => setOpen(true)}>
+        <canvas
+          ref={canvasRef}
+          width={size}
+          height={size}
+          className="brutal-static block"
+          style={{ imageRendering: 'pixelated' }}
+        />
+      </button>
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
@@ -42,8 +48,10 @@ export function QrCode({ data, size = 180 }: { data: string; size?: number }) {
             onClick={(e) => e.stopPropagation()}
           >
             <button
+              autoFocus
+              aria-label="Close QR code"
               onClick={() => setOpen(false)}
-              className="absolute -right-3 -top-3 z-10 flex h-8 w-8 items-center justify-center border-2 border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
+              className="absolute -right-3 -top-3 z-10 flex h-8 w-8 items-center justify-center border-2 border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text-muted)] transition-colors hover:text-[var(--accent-text)]"
             >
               <X className="h-4 w-4" strokeWidth={2} />
             </button>
@@ -60,11 +68,10 @@ function QrCodeModal({ data }: { data: string }) {
 
   useEffect(() => {
     if (!canvasRef.current) return;
-    const dark = isLight() ? '#111111' : '#f0f0f0';
     QRCodeLib.toCanvas(canvasRef.current, data, {
       width: 300,
       margin: 3,
-      color: { dark, light: '#ffffff00' },
+      color: COLOR,
     });
   }, [data]);
 

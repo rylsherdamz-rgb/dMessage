@@ -5,6 +5,8 @@
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/test-results/
+frontend/playwright-report/
 frontend/build/
 frontend/.env
 frontend/.env.local
@@ -15,8 +17,8 @@ frontend/*.tsbuildinfo
 frontend/next-env.d.ts/
 contracts/node_modules
 
-tests/node_modules/
-tests/
+# Local scripts only. The app's tests are in frontend/tests.
+/tests/
 
 # Mainnet scripts and sensitive test data — never commit
 issuev1.md

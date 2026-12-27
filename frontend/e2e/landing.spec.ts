@@ -3,12 +3,11 @@ import { test, expect } from '@playwright/test';
 test.describe('Landing Page', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
   });
 
   test('should display hero section with title', async ({ page }) => {
-    await expect(page.getByRole('heading', { name: 'dMessage' })).toBeVisible();
-    await expect(page.getByText('Decentralized Messaging on Stellar')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'dMessage', exact: true })).toBeVisible();
+    await expect(page.getByText('wallet to wallet').first()).toBeVisible();
   });
 
   test('should have Start Chatting link to dashboard', async ({ page }) => {
@@ -24,12 +23,12 @@ test.describe('Landing Page', () => {
   test('should display marquee ticker', async ({ page }) => {
     await expect(page.getByText('END-TO-END ENCRYPTED').first()).toBeVisible();
     await expect(page.getByText('STELLAR SOROBAN').first()).toBeVisible();
-    await expect(page.getByText('IPFS STORAGE').first()).toBeVisible();
+    await expect(page.getByText('NO PHONE NUMBER').first()).toBeVisible();
   });
 
   test('should display features section', async ({ page }) => {
     await expect(page.locator('#features')).toBeVisible();
-    await expect(page.locator('#features')).toContainText('E2E Encryption');
+    await expect(page.locator('#features')).toContainText('End-to-End Encrypted');
     await expect(page.locator('#features')).toContainText('Wallet Identity');
   });
 

@@ -6,15 +6,19 @@ import { ChevronRight, ArrowRight, Wallet, KeyRound, UserPen, CheckCircle2 } fro
 import { Nav } from '@/components/layout/Nav';
 import { ConnectGate } from '@/components/layout/ConnectGate';
 import { useWallet } from '@/components/wallet/WalletProvider';
-import { hasLocalKey, createAndStoreKeyPair } from '@/lib/keystore';
+import { createAndStoreKeyPair, hasLocalKey } from '@/lib/keystore';
+import { useProfile } from '@/hooks/useProfile';
 
 const STEPS = ['wallet', 'keys', 'username', 'done'] as const;
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const { isConnected } = useWallet();
+  const { isConnected, address } = useWallet();
+  const { data: profile } = useProfile(address);
   const [stepIdx, setStepIdx] = useState(0);
-  const [keyDone, setKeyDone] = useState(() => hasLocalKey());
+  const [generated, setGenerated] = useState(false);
+  // A registered wallet already has a published key; don't create a second one.
+  const keyDone = generated || !!profile || (!!address && hasLocalKey(address));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -51,7 +55,7 @@ export default function OnboardingPage() {
               <div
                 className={`flex h-8 w-8 items-center justify-center border-2 font-mono text-xs font-bold ${
                   i <= stepIdx
-                    ? 'border-[var(--accent)] bg-black text-[var(--accent)]'
+                    ? 'border-[var(--accent)] bg-black text-[var(--accent-text)]'
                     : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
                 }`}
               >
@@ -73,7 +77,7 @@ export default function OnboardingPage() {
             action={
               <button
                 onClick={() => setStepIdx(1)}
-                className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)]"
+                className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]"
               >
                 Connected — Next Step
                 <ArrowRight className="h-4 w-4" strokeWidth={2} />
@@ -88,12 +92,12 @@ export default function OnboardingPage() {
             icon={<KeyRound className="h-6 w-6" strokeWidth={1.75} />}
             title="Generate Encryption Keys"
             desc="Your browser generates a keypair locally. The public key is published on-chain so peers can send you encrypted messages. The private key never leaves your device."
-            tips={['Keys are stored in browser storage', 'Rotate them anytime in Settings', 'Re-register username after rotation']}
+            tips={['Keys are stored in browser storage', 'Save an encrypted backup in Settings', 'Rotate them anytime in Settings']}
             action={
               keyDone ? (
                 <button
                   onClick={() => setStepIdx(2)}
-                  className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)]"
+                  className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]"
                 >
                   Keys Ready — Next Step
                   <ArrowRight className="h-4 w-4" strokeWidth={2} />
@@ -101,10 +105,10 @@ export default function OnboardingPage() {
               ) : (
                 <button
                   onClick={async () => {
-                    await createAndStoreKeyPair();
-                    setKeyDone(true);
+                    if (address) await createAndStoreKeyPair(address);
+                    setGenerated(true);
                   }}
-                  className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)]"
+                  className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]"
                 >
                   Generate Keys Now
                   <ArrowRight className="h-4 w-4" strokeWidth={2} />
@@ -119,12 +123,12 @@ export default function OnboardingPage() {
           <WalkthroughCard
             icon={<UserPen className="h-6 w-6" strokeWidth={1.75} />}
             title="Register a Username"
-            desc="Pick a unique username to make your profile recognizable. Your username is stored on the Stellar blockchain in the UserRegistry contract."
-            tips={['3–20 characters', 'Letters, numbers, underscores', 'Not required — you can chat with just an address']}
+            desc="Pick a unique username to make your profile recognizable. Registering also publishes the key people need to encrypt messages to you, so you can't send or receive until it's done. Set it up in Settings."
+            tips={['3–20 characters', 'Lowercase letters, numbers, underscores', 'Required before you can send or receive messages']}
             action={
               <button
                 onClick={() => setStepIdx(3)}
-                className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)]"
+                className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]"
               >
                 I&apos;ll Do It Later
                 <ArrowRight className="h-4 w-4" strokeWidth={2} />
@@ -138,12 +142,12 @@ export default function OnboardingPage() {
           <WalkthroughCard
             icon={<CheckCircle2 className="h-6 w-6" strokeWidth={1.75} />}
             title="You&apos;re All Set!"
-            desc="Your wallet is connected and your keys are ready. Start a conversation by pasting a friend's Stellar address into the sidebar."
-            tips={['Share your address via QR in Settings', 'Messages are end-to-end encrypted', 'No servers — your data stays yours']}
+            desc="Your wallet is connected. Once your username is registered, start a conversation by pasting a friend's Stellar address into the sidebar."
+            tips={['Share your address via QR in Settings', 'Messages are end-to-end encrypted', 'Back up your keys in Settings before switching device']}
             action={
               <button
                 onClick={completeOnboarding}
-                className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent)]"
+                className="brutal-accent flex items-center gap-2 bg-black px-6 py-3 font-mono text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]"
               >
                 Start Messaging
                 <ArrowRight className="h-4 w-4" strokeWidth={2} />
@@ -175,7 +179,7 @@ function WalkthroughCard({
   return (
     <div className="brutal-static w-full bg-[var(--bg-surface)] p-6 sm:p-8">
       <div className="mb-4 flex items-center gap-3">
-        <div className="flex h-12 w-12 items-center justify-center bg-[var(--bg-inset)] text-[var(--accent)]">
+        <div className="flex h-12 w-12 items-center justify-center bg-[var(--bg-inset)] text-[var(--accent-text)]">
           {icon}
         </div>
         <div>
@@ -190,13 +194,13 @@ function WalkthroughCard({
       </p>
 
       <div className="mb-6 border-l-2 border-[var(--accent)] bg-[var(--bg-inset)] px-4 py-3">
-        <p className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.15em] text-[var(--accent)]">
+        <p className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.15em] text-[var(--accent-text)]">
           Tips
         </p>
         <ul className="space-y-1">
           {tips.map((tip, i) => (
             <li key={i} className="flex items-start gap-2 font-mono text-[11px] text-[var(--text-muted)]">
-              <span className="mt-0.5 text-[var(--accent)]">*</span>
+              <span className="mt-0.5 text-[var(--accent-text)]">*</span>
               {tip}
             </li>
           ))}

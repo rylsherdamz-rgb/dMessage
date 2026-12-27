@@ -36,8 +36,8 @@ export function Nav() {
                 title={label}
                 className={`flex items-center gap-1 rounded-sm border-2 px-1.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors sm:gap-2 sm:px-2.5 sm:py-2 sm:text-xs ${
                   active
-                    ? 'border-[var(--accent)] text-[var(--accent)]'
-                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--accent)]'
+                    ? 'border-[var(--accent)] text-[var(--accent-text)]'
+                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--accent-text)]'
                 }`}
               >
                 <Icon className="h-4 w-4" strokeWidth={2} aria-hidden />

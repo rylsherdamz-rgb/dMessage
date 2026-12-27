@@ -1,8 +1,8 @@
 {
-  "name": "dMessage — Decentralized Messaging on Stellar",
+  "name": "dMessage — Encrypted Messaging on Stellar",
   "short_name": "dMessage",
-  "description": "Censorship-resistant, end-to-end encrypted messaging built on Stellar Soroban.",
-  "start_url": "/",
+  "description": "End-to-end encrypted messaging between Stellar wallets.",
+  "start_url": "/dashboard",
   "display": "standalone",
   "background_color": "#000000",
   "theme_color": "#000000",

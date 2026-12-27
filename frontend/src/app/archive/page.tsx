@@ -8,15 +8,15 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Spinner } from '@/components/ui/Spinner';
 import { useWallet } from '@/components/wallet/WalletProvider';
 import { useConversations } from '@/hooks/useConversations';
-import { useArchive } from '@/hooks/useArchive';
 import { useProfile } from '@/hooks/useProfile';
+import { restoreChat } from '@/lib/chats';
+import { displayName } from '@/lib/registry';
 
 export default function ArchivePage() {
-  const { isConnected } = useWallet();
-  const { data: conversations, isLoading } = useConversations();
-  const { isArchived, restore } = useArchive();
+  const { address } = useWallet();
+  const { conversations, isLoading } = useConversations();
 
-  if (!isConnected) {
+  if (!address) {
     return (
       <div className="flex min-h-screen flex-col">
         <Nav />
@@ -25,7 +25,7 @@ export default function ArchivePage() {
     );
   }
 
-  const archivedConvs = (conversations ?? []).filter((c) => isArchived(c.peerAddress));
+  const archivedConvs = conversations.filter((c) => c.hidden);
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -39,7 +39,7 @@ export default function ArchivePage() {
           </p>
         </header>
 
-        {isLoading && (
+        {isLoading && archivedConvs.length === 0 && (
           <div className="flex justify-center py-16">
             <Spinner />
           </div>
@@ -57,9 +57,9 @@ export default function ArchivePage() {
         <div className="flex flex-col gap-2">
           {archivedConvs.map((conv) => (
             <ArchivedRow
-              key={conv.conversationId}
+              key={conv.peerAddress}
               peerAddress={conv.peerAddress}
-              onRestore={() => restore(conv.peerAddress)}
+              onRestore={() => restoreChat(address, conv.peerAddress)}
             />
           ))}
         </div>
@@ -81,21 +81,14 @@ function ArchivedRow({
     <div className="group flex items-center justify-between border-2 border-[var(--border)] bg-[var(--bg-surface)] px-5 py-4">
       <Link
         href={`/conversation/${peerAddress}`}
-        className="flex items-center gap-3 font-mono text-sm font-bold tracking-tight transition-colors hover:text-[var(--accent)]"
+        className="flex items-center gap-3 font-mono text-sm font-bold tracking-tight transition-colors hover:text-[var(--accent-text)]"
       >
         <Avatar seed={peerAddress} size={36} />
-        {profile?.username ? (
-          <span>@{profile.username}</span>
-        ) : (
-          <>
-            {peerAddress.slice(0, 8)}…
-            <span className="text-[var(--text-muted)]">{peerAddress.slice(-6)}</span>
-          </>
-        )}
+        <span>{displayName(peerAddress, profile)}</span>
       </Link>
       <button
         onClick={onRestore}
-        className="flex items-center gap-2 border-2 border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+        className="flex items-center gap-2 border-2 border-[var(--border)] px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
       >
         <ArchiveRestore className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
         Restore

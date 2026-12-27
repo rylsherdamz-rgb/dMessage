@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
+import {
+  clientIp,
+  createDailyBudget,
+  createDailyShares,
+  createRateLimiter,
+  escapeHtml,
+  originAllowed,
+  readBody,
+} from '@/lib/request-guard';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    /api/contact  — server-side contact form handler (Resend)
@@ -26,36 +35,26 @@ function sanitise(str: unknown, maxLen: number): string {
   return str.trim().slice(0, maxLen);
 }
 
+function singleLine(str: string): string {
+  return str.replace(/[\u0000-\u001f\u007f]+/g, ' ');
+}
+
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
 }
 
-/** Rate-limit: cap at 5 requests per IP per minute (in-memory, resets on cold start) */
-const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const RATE_LIMIT = 5;
-const RATE_WINDOW_MS = 60_000;
-
-function checkRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const entry = rateLimitMap.get(ip);
-
-  if (!entry || now > entry.resetAt) {
-    rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return true;
-  }
-  if (entry.count >= RATE_LIMIT) return false;
-  entry.count += 1;
-  return true;
-}
+const withinLimit = createRateLimiter(5, 60_000);
+// Keeps one sender from flooding the inbox or using up the email quota.
+const takeShare = createDailyShares(() => 5);
+const takeBudget = createDailyBudget(() => 80);
+const MAX_BODY_BYTES = 20_000;
 
 export async function POST(req: NextRequest) {
   // ── Rate limit ──────────────────────────────────────────────────────────
-  const ip =
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-    req.headers.get('x-real-ip') ??
-    'unknown';
-
-  if (!checkRateLimit(ip)) {
+  if (!originAllowed(req)) {
+    return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
+  }
+  if (!withinLimit(clientIp(req))) {
     return NextResponse.json(
       { error: 'Too many requests. Please wait a minute and try again.' },
       { status: 429 },
@@ -65,7 +64,9 @@ export async function POST(req: NextRequest) {
   // ── Parse & validate ────────────────────────────────────────────────────
   let body: unknown;
   try {
-    body = await req.json();
+    const bytes = await readBody(req, MAX_BODY_BYTES);
+    if (!bytes) return NextResponse.json({ error: 'Message is too long.' }, { status: 413 });
+    body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
@@ -76,10 +77,14 @@ export async function POST(req: NextRequest) {
 
   const raw = body as Record<string, unknown>;
 
+  // Honeypot: hidden from people, filled in by bots. Pretend it worked.
+  if (raw.website) return NextResponse.json({ ok: true });
+
   const payload: ContactPayload = {
-    name: sanitise(raw.name, 100),
+    // Single-line fields: control characters could otherwise break the subject.
+    name: singleLine(sanitise(raw.name, 100)),
     email: sanitise(raw.email, 254),
-    topic: sanitise(raw.topic, 80),
+    topic: singleLine(sanitise(raw.topic, 80)),
     message: sanitise(raw.message, 3000),
   };
 
@@ -108,7 +113,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (!takeShare(clientIp(req), 1) || !takeBudget(1)) {
+    return NextResponse.json(
+      { error: 'The form has reached its limit for today. Please try again tomorrow.' },
+      { status: 429 },
+    );
+  }
+
   const resend = new Resend(process.env.RESEND_API_KEY);
+
+  // Every field is attacker-controlled; escape before interpolating into HTML.
+  const html = {
+    name: escapeHtml(payload.name),
+    email: escapeHtml(payload.email),
+    topic: escapeHtml(payload.topic),
+    message: escapeHtml(payload.message),
+  };
 
   const { error } = await resend.emails.send({
     from: 'dMessage Contact <onboarding@resend.dev>',
@@ -125,21 +145,21 @@ export async function POST(req: NextRequest) {
         <table style="width:100%;border-collapse:collapse;margin-bottom:24px;">
           <tr>
             <td style="padding:8px 12px;background:#1a1a1a;color:#888;font-size:11px;text-transform:uppercase;letter-spacing:0.2em;border:1px solid #333;width:120px;">Name</td>
-            <td style="padding:8px 12px;background:#111;font-size:13px;border:1px solid #333;">${payload.name}</td>
+            <td style="padding:8px 12px;background:#111;font-size:13px;border:1px solid #333;">${html.name}</td>
           </tr>
           <tr>
             <td style="padding:8px 12px;background:#1a1a1a;color:#888;font-size:11px;text-transform:uppercase;letter-spacing:0.2em;border:1px solid #333;">Email</td>
-            <td style="padding:8px 12px;background:#111;font-size:13px;border:1px solid #333;"><a href="mailto:${payload.email}" style="color:#00ff88;">${payload.email}</a></td>
+            <td style="padding:8px 12px;background:#111;font-size:13px;border:1px solid #333;"><a href="mailto:${html.email}" style="color:#00ff88;">${html.email}</a></td>
           </tr>
           <tr>
             <td style="padding:8px 12px;background:#1a1a1a;color:#888;font-size:11px;text-transform:uppercase;letter-spacing:0.2em;border:1px solid #333;">Topic</td>
-            <td style="padding:8px 12px;background:#111;font-size:13px;border:1px solid #333;">${payload.topic}</td>
+            <td style="padding:8px 12px;background:#111;font-size:13px;border:1px solid #333;">${html.topic}</td>
           </tr>
         </table>
 
         <div style="background:#111;border:1px solid #333;padding:16px;">
           <p style="margin:0 0 8px;color:#888;font-size:11px;text-transform:uppercase;letter-spacing:0.2em;">Message</p>
-          <p style="margin:0;font-size:13px;line-height:1.7;white-space:pre-wrap;">${payload.message}</p>
+          <p style="margin:0;font-size:13px;line-height:1.7;white-space:pre-wrap;">${html.message}</p>
         </div>
 
         <p style="margin-top:24px;font-size:10px;color:#555;text-transform:uppercase;letter-spacing:0.2em;">

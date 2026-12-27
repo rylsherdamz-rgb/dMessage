@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState, useRef } from 'react';
 import { Reveal } from './Reveal';
 import { Send, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
@@ -9,6 +10,7 @@ type Status = 'idle' | 'loading' | 'success' | 'error';
 const TOPICS = [
   'General enquiry',
   'Bug report',
+  'Security report',
   'Feature request',
   'Privacy / data concern',
   'Press / media',
@@ -32,6 +34,7 @@ export function ContactForm() {
       email: (data.get('email') as string).trim(),
       topic: data.get('topic') as string,
       message: (data.get('message') as string).trim(),
+      website: data.get('website') as string,
     };
 
     try {
@@ -62,12 +65,12 @@ export function ContactForm() {
           <div>
             <Reveal>
               <div className="flex items-center gap-3">
-                <span className="status-dot bg-[var(--accent)] text-[var(--accent)]" />
+                <span className="status-dot bg-[var(--accent)] text-[var(--accent-text)]" />
                 <span className="font-mono text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">
                   Contact us
                 </span>
               </div>
-              <h1 className="mt-5 font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
+              <h1 className="mt-5 font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight text-[var(--text)]">
                 Get in touch.
                 <br />
                 <span className="text-stroke-accent">We read every message.</span>
@@ -85,25 +88,25 @@ export function ContactForm() {
                     label: 'Email',
                     value: 'richiechristiandeguzman11@gmail.com',
                     href: 'mailto:richiechristiandeguzman11@gmail.com',
-                    accent: 'var(--accent)',
+                    accent: 'var(--accent-text)',
                   },
                   {
                     label: 'Twitter / X',
                     value: '@ChichiCode0',
                     href: 'https://x.com/ChichiCode0',
-                    accent: 'var(--cyan)',
+                    accent: 'var(--cyan-text)',
                   },
                   {
                     label: 'Bug reports',
                     value: 'GitHub Issues',
                     href: 'https://github.com/rylsherdamz-rgb/dMessage/issues',
-                    accent: 'var(--violet)',
+                    accent: 'var(--violet-text)',
                   },
                   {
                     label: 'Security vulnerabilities',
-                    value: 'Email maintainers (see security policy)',
-                    href: 'https://github.com/rylsherdamz-rgb/dMessage/security',
-                    accent: 'var(--amber)',
+                    value: 'Security policy',
+                    href: 'https://github.com/rylsherdamz-rgb/dMessage/blob/master/SECURITY.md',
+                    accent: 'var(--amber-text)',
                   },
                 ].map((row) => (
                   <div
@@ -133,7 +136,7 @@ export function ContactForm() {
             {status === 'success' ? (
               <div className="brutal flex h-full min-h-[440px] flex-col items-center justify-center gap-6 bg-[var(--bg-surface)] p-10 text-center">
                 <CheckCircle2
-                  className="h-12 w-12 text-[var(--accent)]"
+                  className="h-12 w-12 text-[var(--accent-text)]"
                   strokeWidth={1.5}
                   aria-hidden
                 />
@@ -149,7 +152,7 @@ export function ContactForm() {
                 <button
                   type="button"
                   onClick={() => setStatus('idle')}
-                  className="brutal mt-2 border-2 border-[var(--accent)] bg-transparent px-6 py-2.5 font-mono text-xs font-black uppercase tracking-[0.2em] text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-black"
+                  className="brutal mt-2 border-2 border-[var(--accent)] bg-transparent px-6 py-2.5 font-mono text-xs font-black uppercase tracking-[0.2em] text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-black"
                 >
                   Send another
                 </button>
@@ -249,6 +252,16 @@ export function ContactForm() {
                   />
                 </div>
 
+                {/* Honeypot: people never see it, bots fill it in */}
+                <input
+                  name="website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden
+                  className="hidden"
+                />
+
                 {/* Error banner */}
                 {status === 'error' && (
                   <div
@@ -256,11 +269,11 @@ export function ContactForm() {
                     className="flex items-center gap-3 border-2 border-[var(--danger)] bg-[var(--bg-elevated)] px-4 py-3"
                   >
                     <AlertCircle
-                      className="h-4 w-4 shrink-0 text-[var(--danger)]"
+                      className="h-4 w-4 shrink-0 text-[var(--danger-text)]"
                       strokeWidth={2}
                       aria-hidden
                     />
-                    <p className="font-mono text-xs text-[var(--danger)]">{errorMsg}</p>
+                    <p className="font-mono text-xs text-[var(--danger-text)]">{errorMsg}</p>
                   </div>
                 )}
 
@@ -268,7 +281,7 @@ export function ContactForm() {
                 <button
                   type="submit"
                   disabled={status === 'loading'}
-                  className="brutal mt-1 flex items-center justify-center gap-2 border-2 border-[var(--accent)] bg-[var(--accent)] px-6 py-3 font-mono text-sm font-black uppercase tracking-[0.2em] text-black transition-all hover:bg-transparent hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="brutal mt-1 flex items-center justify-center gap-2 border-2 border-[var(--accent)] bg-[var(--accent)] px-6 py-3 font-mono text-sm font-black uppercase tracking-[0.2em] text-black transition-all hover:bg-transparent hover:text-[var(--accent-text)] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {status === 'loading' ? (
                     <>
@@ -284,8 +297,12 @@ export function ContactForm() {
                 </button>
 
                 <p className="font-mono text-[10px] leading-relaxed text-[var(--text-faint)]">
-                  By submitting this form you agree that your details may be used to respond to your
-                  enquiry. We do not sell or share your personal data with third parties.
+                  We use your details only to answer you. They reach us by email through Resend. See
+                  the{' '}
+                  <Link href="/privacy" className="underline">
+                    privacy policy
+                  </Link>
+                  .
                 </p>
               </form>
             )}

@@ -9,11 +9,11 @@ import { Asterisk } from 'lucide-react';
 const ITEMS = [
   'END-TO-END ENCRYPTED',
   'STELLAR SOROBAN',
-  'ON-CHAIN STORAGE',
-  'CENSORSHIP-RESISTANT',
-  'X25519 · AES-GCM-256',
+  'NO PHONE NUMBER',
+  'SAFETY NUMBERS',
+  'ECDH P-256 · AES-256-GCM',
   'YOU OWN YOUR KEYS',
-  'NO MIDDLEMEN',
+  'NO EMAIL',
   'OPEN SOURCE',
 ];
 

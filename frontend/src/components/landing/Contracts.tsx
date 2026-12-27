@@ -14,23 +14,23 @@ const CONTRACTS: Contract[] = [
   {
     name: 'UserRegistry',
     role: 'Identity',
-    body: 'Stores user profiles: usernames, X25519 encryption public keys, and on-chain metadata.',
+    body: 'Stores user profiles: usernames, P-256 encryption public keys, and on-chain metadata.',
     methods: ['register_user()', 'get_user()'],
-    accent: 'var(--accent)',
+    accent: 'var(--accent-text)',
   },
   {
     name: 'SocialGraph',
     role: 'Conversations',
     body: 'Derives deterministic conversation IDs (SHA-256 of sorted addresses) and tracks per-user threads.',
     methods: ['ensure_conversation()', 'get_user_conversations()'],
-    accent: 'var(--cyan)',
+    accent: 'var(--cyan-text)',
   },
   {
     name: 'MessageContract',
     role: 'Messages',
-    body: 'Anchors ordered message hashes per conversation with cheap, paginated retrieval.',
+    body: 'Stores encrypted messages in a per-recipient inbox, in order, with paginated retrieval.',
     methods: ['send_message()', 'get_messages()'],
-    accent: 'var(--violet)',
+    accent: 'var(--violet-text)',
   },
 ];
 
@@ -39,19 +39,19 @@ export function Contracts() {
     <section id="contracts" className="relative mx-auto w-full max-w-6xl px-6 py-28">
       <Reveal>
         <div className="flex items-center gap-3">
-          <span className="status-dot bg-[var(--violet)] text-[var(--violet)]" />
+          <span className="status-dot bg-[var(--violet)] text-[var(--violet-text)]" />
           <span className="font-mono text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">
             On-chain
           </span>
         </div>
-        <h2 className="mt-5 max-w-2xl font-mono text-[var(--text-2xl)] font-black leading-[0.95] tracking-tight">
+        <h2 className="mt-5 max-w-2xl font-mono text-[length:var(--text-2xl)] font-black leading-[0.95] tracking-tight">
           Three contracts.
           <br />
-          <span className="text-stroke-accent">Zero middlemen.</span>
+          <span className="text-stroke-accent">All public.</span>
         </h2>
         <p className="mt-5 max-w-xl font-mono text-xs leading-relaxed text-[var(--text-muted)]">
-          The entire protocol runs on three interlocking Soroban smart contracts,
-          deployed to the Stellar network and auditable by anyone.
+          Usernames, conversations and encrypted messages live in three Soroban
+          smart contracts on the Stellar test network. Anyone can inspect them.
         </p>
       </Reveal>
 
